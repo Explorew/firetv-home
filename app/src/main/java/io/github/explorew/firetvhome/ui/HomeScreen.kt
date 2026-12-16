@@ -142,7 +142,8 @@ fun HomeScreen(
     var focused by remember { mutableStateOf(previewSpotlight(previewFocus, state)) }
     var userMoved by remember { mutableStateOf(false) }
     val firstFocus = remember { FocusRequester() }
-    var menu by remember { mutableStateOf(previewMenu(LocalPreviewMenu.current, state)) }
+    val previewMenuKey = LocalPreviewMenu.current
+    var menu by remember { mutableStateOf(previewMenu(previewMenuKey, state)) }
 
     LaunchedEffect(actions) {
         actions.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
