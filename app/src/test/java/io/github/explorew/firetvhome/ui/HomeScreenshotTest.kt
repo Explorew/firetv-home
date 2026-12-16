@@ -36,7 +36,7 @@ class HomeScreenshotTest {
             density = Density.XHIGH,
             ratio = ScreenRatio.LONG,
             size = ScreenSize.XLARGE,
-            keyboard = Keyboard.NOKEYS,
+            keyboard = Keyboard.NOKEY,
             touchScreen = TouchScreen.NOTOUCH,
             navigation = Navigation.DPAD,
             softButtons = false,
