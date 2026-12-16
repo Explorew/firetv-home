@@ -7,9 +7,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -34,7 +36,7 @@ val DefaultAmbient = Color(0xFF1B3A5C)
  * (48×27) software bitmap, so it costs well under a millisecond on a TV stick.
  */
 @Composable
-fun rememberAmbientColor(url: String?): Color {
+fun rememberAmbientColor(url: String?): State<Color> {
     val context = LocalContext.current
     val preview = url?.let { LocalPreviewImages.current?.get(it) }
     val previewColor = remember(preview) { preview?.let { ambientFrom(it.asAndroidBitmap()) } }
@@ -57,8 +59,9 @@ fun rememberAmbientColor(url: String?): Color {
     }
 
     val target = previewColor ?: loaded ?: DefaultAmbient
-    val animated by animateColorAsState(target, tween(700), label = "ambient")
-    return animated
+    // Returned as State and read only inside drawBehind, so the 700 ms fade redraws the
+    // background layer alone instead of recomposing the whole home screen every frame.
+    return animateColorAsState(target, tween(700), label = "ambient")
 }
 
 private fun ambientFrom(bitmap: Bitmap): Color? = runCatching {
@@ -76,11 +79,16 @@ private fun tame(argb: Int): Color {
     return Color(android.graphics.Color.HSVToColor(hsv))
 }
 
-/** Dark base with a soft glow of [ambient] from the top right and a faint echo bottom left. */
 @Composable
-fun AmbientBackground(ambient: Color, modifier: Modifier = Modifier) {
+fun AmbientBackground(color: Color, modifier: Modifier = Modifier) =
+    AmbientBackground(rememberUpdatedState(color), modifier)
+
+/** Dark base with a soft glow of [ambientState] from the top right and a faint echo bottom left. */
+@Composable
+fun AmbientBackground(ambientState: State<Color>, modifier: Modifier = Modifier) {
     Box(
         modifier.drawBehind {
+            val ambient = ambientState.value
             drawRect(AppPalette.Background)
             drawRect(
                 Brush.radialGradient(

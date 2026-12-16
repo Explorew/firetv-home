@@ -89,7 +89,7 @@ fun TvCard(
     modifier: Modifier = Modifier,
     previewKey: String? = null,
     onLongClick: (() -> Unit)? = null,
-    focusedScale: Float = 1.08f,
+    focusedScale: Float = 1.06f,
     containerColor: Color = Palette.Surface,
     focusedContainerColor: Color = containerColor,
     onFocused: () -> Unit = {},
@@ -97,7 +97,7 @@ fun TvCard(
 ) {
     var hasFocus by remember { mutableStateOf(false) }
     val focused = hasFocus || (previewKey != null && LocalPreviewFocus.current == previewKey)
-    val scale by animateFloatAsState(if (focused) focusedScale else 1f, tween(170), label = "cardScale")
+    val scale by animateFloatAsState(if (focused) focusedScale else 1f, tween(130), label = "cardScale")
     Card(
         onClick = onClick,
         onLongClick = onLongClick,
@@ -218,7 +218,7 @@ fun WideCard(
         modifier = modifier,
         previewKey = previewKey,
         onFocused = onFocused,
-        focusedScale = 1.07f,
+        focusedScale = 1.05f,
     ) {
         Box(
             Modifier
@@ -330,7 +330,7 @@ fun AppCard(
         modifier = modifier,
         previewKey = "app:${app.packageName}",
         onFocused = onFocused,
-        focusedScale = 1.1f,
+        focusedScale = 1.07f,
     ) {
         val banner = app.banner
         val icon = app.icon

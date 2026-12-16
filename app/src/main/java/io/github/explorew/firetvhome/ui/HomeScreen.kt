@@ -8,7 +8,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +49,7 @@ import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -227,6 +231,7 @@ fun HomeScreen(
                     .height(198.dp)
                     .fillMaxWidth(0.56f),
             )
+            CompositionLocalProvider(LocalBringIntoViewSpec provides rememberPinnedRowSpec()) {
             LazyColumn(
                 state = rememberLazyListState(initialFirstVisibleItemIndex = LocalPreviewScroll.current),
                 modifier = Modifier
@@ -337,6 +342,7 @@ fun HomeScreen(
                         },
                     )
                 }
+            }
             }
         }
 
@@ -455,6 +461,41 @@ private fun previewSpotlight(key: String?, state: HomeState): Spotlight? {
 
 private val RowKind.isWide: Boolean get() = this == RowKind.RESUME || this == RowKind.NEXT_UP
 
+/**
+ * Rows scroll only when focus reaches an edge (keeping a peek of the next card), instead of
+ * re-centring on every press. Re-centring while the focused card also scales looked jittery.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun rememberEdgeScrollSpec(): BringIntoViewSpec {
+    val density = LocalDensity.current
+    return remember(density) {
+        val lead = with(density) { ScreenPadding.toPx() }
+        val trail = with(density) { (ScreenPadding + 64.dp).toPx() }
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = when {
+                offset < lead -> offset - lead
+                offset + size > containerSize - trail -> offset + size - (containerSize - trail)
+                else -> 0f
+            }
+        }
+    }
+}
+
+/** The list keeps the focused row at the same height, just under the spotlight. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun rememberPinnedRowSpec(): BringIntoViewSpec {
+    val density = LocalDensity.current
+    return remember(density) {
+        // Row header (≈26dp) + gap (8dp) + card padding (10dp) + list top padding (6dp).
+        val pin = with(density) { 50.dp.toPx() }
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = offset - pin
+        }
+    }
+}
+
 /** The ≡ button on the Fire TV remote opens the same menu as a long press. */
 private fun Modifier.menuKey(onMenu: () -> Unit): Modifier = onPreviewKeyEvent {
     if (it.key == Key.Menu && it.type == KeyEventType.KeyUp) {
@@ -476,15 +517,17 @@ private fun CardRow(
 ) {
     Column(Modifier.fillMaxWidth()) {
         RowHeader(title, subtitle, Modifier.padding(start = ScreenPadding, end = ScreenPadding, bottom = 8.dp))
-        LazyRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRestorer(),
-            // Vertical padding leaves room for the focused card's lift and shadow.
-            contentPadding = PaddingValues(horizontal = ScreenPadding, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-            content = content,
-        )
+        CompositionLocalProvider(LocalBringIntoViewSpec provides rememberEdgeScrollSpec()) {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRestorer(),
+                // Vertical padding leaves room for the focused card's lift and shadow.
+                contentPadding = PaddingValues(horizontal = ScreenPadding, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                content = content,
+            )
+        }
     }
 }
 
