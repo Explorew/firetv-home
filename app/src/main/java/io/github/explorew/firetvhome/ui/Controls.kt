@@ -44,6 +44,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -70,6 +71,7 @@ fun SettingRow(
     value: String? = null,
     valueColor: Color = Palette.TextMuted,
     previewKey: String? = "setting:$title",
+    verticalPadding: Dp = 14.dp,
 ) {
     var hasFocus by remember { mutableStateOf(false) }
     val focused = hasFocus || (previewKey != null && LocalPreviewFocus.current == previewKey)
@@ -100,7 +102,7 @@ fun SettingRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 14.dp),
+                .padding(horizontal = 18.dp, vertical = verticalPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (icon != null) {

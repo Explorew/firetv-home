@@ -99,18 +99,18 @@ private fun ActionPanel(
                 .background(
                     Brush.verticalGradient(listOf(Color(0xF2181C26), Color(0xF20F1218))),
                 )
-                .padding(horizontal = 36.dp, vertical = 40.dp),
+                .padding(horizontal = 34.dp, vertical = 30.dp),
         ) {
             if (artwork != null) {
                 Box(
                     Modifier
-                        .width(358.dp)
-                        .height(201.dp)
+                        .width(192.dp)
+                        .height(108.dp)
                         .clip(artShape)
                         .background(Palette.Surface),
                     content = artwork,
                 )
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(16.dp))
             }
             Text(
                 eyebrow,
@@ -129,14 +129,15 @@ private fun ActionPanel(
                 Spacer(Modifier.height(4.dp))
                 Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Palette.TextMuted, maxLines = 1)
             }
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(18.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 actions.forEachIndexed { index, action ->
                     SettingRow(
                         title = action.label,
                         icon = action.icon,
-                        description = action.detail,
-                        valueColor = if (action.destructive) Palette.Error else Palette.TextMuted,
+                        value = action.detail,
+                        valueColor = if (action.destructive) Palette.Error else Palette.TextFaint,
+                        verticalPadding = 10.dp,
                         previewKey = "menu:${action.key}",
                         onClick = {
                             onDismiss()
@@ -146,8 +147,6 @@ private fun ActionPanel(
                     )
                 }
             }
-            Spacer(Modifier.weight(1f))
-            Text("按返回键关闭", style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint)
         }
     }
 }

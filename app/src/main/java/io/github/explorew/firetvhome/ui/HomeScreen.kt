@@ -373,16 +373,16 @@ private fun ItemMenu(
                 title = item.displayTitle,
                 subtitle = item.episodeLabel ?: item.year?.toString(),
                 onDismiss = onDismiss,
-                artwork = { RemoteImage(art, item.displayTitle, 358.dp, 201.dp, Modifier.fillMaxSize()) },
+                artwork = { RemoteImage(art, item.displayTitle, 192.dp, 108.dp, Modifier.fillMaxSize()) },
                 actions = buildList {
                     add(MenuAction("open", "在 Emby 中打开", Icons.Outlined.PlayArrow) { onOpen(item) })
                     if (item.isEpisode && item.seriesId != null) {
                         add(MenuAction("series", "打开整部剧", Icons.AutoMirrored.Outlined.ListIcon) { actions.openSeries(item) })
                     }
                     if (item.isFavorite) {
-                        add(MenuAction("fav", "取消收藏", Icons.Filled.Favorite, "和其他 Emby 客户端同步") { actions.setFavorite(item, false) })
+                        add(MenuAction("fav", "取消收藏", Icons.Filled.Favorite, "同步到 Emby") { actions.setFavorite(item, false) })
                     } else {
-                        add(MenuAction("fav", "收藏", Icons.Outlined.FavoriteBorder, "和其他 Emby 客户端同步") { actions.setFavorite(item, true) })
+                        add(MenuAction("fav", "收藏", Icons.Outlined.FavoriteBorder, "同步到 Emby") { actions.setFavorite(item, true) })
                     }
                     if (item.userData?.played == true) {
                         add(MenuAction("played", "标记为没看过", Icons.Outlined.Refresh) { actions.setPlayed(item, false) })
@@ -391,7 +391,7 @@ private fun ItemMenu(
                     }
                     if (target.kind == RowKind.RECOMMENDED || target.kind == RowKind.LATEST) {
                         add(
-                            MenuAction("dismiss", "不感兴趣", Icons.Outlined.Close, "以后不再推荐它") { actions.dismiss(item) },
+                            MenuAction("dismiss", "不感兴趣", Icons.Outlined.Close, "不再推荐") { actions.dismiss(item) },
                         )
                     }
                 },
@@ -417,8 +417,8 @@ private fun ItemMenu(
                         actions.togglePin(app.packageName)
                         onPinChanged(app, !pinned)
                     },
-                    MenuAction("info", "应用信息", Icons.Outlined.Info, "清除缓存、强制停止") { actions.openAppInfo(app) },
-                    MenuAction("uninstall", "卸载", Icons.Outlined.Delete, "系统会再确认一次", destructive = true) {
+                    MenuAction("info", "应用信息", Icons.Outlined.Info, "缓存、强制停止") { actions.openAppInfo(app) },
+                    MenuAction("uninstall", "卸载", Icons.Outlined.Delete, "会再确认", destructive = true) {
                         actions.uninstall(app)
                     },
                 ),
