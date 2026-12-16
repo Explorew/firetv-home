@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -54,6 +55,7 @@ import androidx.compose.ui.zIndex
 import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
@@ -353,7 +355,7 @@ fun ActionCard(
     width: Dp = CardSizes.WideWidth,
     height: Dp = CardSizes.WideHeight,
     accent: Boolean = false,
-    glyph: String? = null,
+    icon: ImageVector? = null,
     previewKey: String? = null,
     onFocused: () -> Unit = {},
 ) {
@@ -389,9 +391,9 @@ fun ActionCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.Center,
         ) {
-            if (glyph != null) {
-                Text(glyph, style = MaterialTheme.typography.headlineSmall, color = Palette.Accent)
-                Spacer(Modifier.height(6.dp))
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = Palette.Accent, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.height(10.dp))
             }
             Text(
                 text = title,

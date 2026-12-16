@@ -212,7 +212,7 @@ fun ManualLoginScreen(
                 Text("登录 Emby", style = MaterialTheme.typography.displaySmall.copy(fontSize = 40.sp), color = Palette.Text)
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    "按确认键打开键盘。服务器地址可以直接用网页版的地址，比如 https://emby.example.com/web/index.html。",
+                    "按确认键打开键盘。服务器地址可以直接粘贴网页版的地址，不用删掉后面的 /web/index.html。",
                     style = MaterialTheme.typography.bodyLarge,
                     color = Palette.TextMuted,
                 )

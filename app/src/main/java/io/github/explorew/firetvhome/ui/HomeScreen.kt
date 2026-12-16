@@ -32,6 +32,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -199,7 +202,7 @@ fun HomeScreen(
                 logoUrl = spotlightItem?.let { actions.logoUrl(it, LOGO_HEIGHT_PX) },
                 modifier = Modifier
                     .padding(horizontal = ScreenPadding)
-                    .height(176.dp)
+                    .height(198.dp)
                     .fillMaxWidth(0.56f),
             )
             LazyColumn(
@@ -217,7 +220,7 @@ fun HomeScreen(
                                 ActionCard(
                                     title = "手机扫码登录 Emby",
                                     subtitle = "在手机上填服务器和账号，不用遥控器打字",
-                                    glyph = "⌁",
+                                    icon = Icons.Outlined.Phone,
                                     onClick = onPhoneLogin,
                                     accent = true,
                                     previewKey = "action:phone",
@@ -229,7 +232,7 @@ fun HomeScreen(
                                 ActionCard(
                                     title = "用遥控器输入",
                                     subtitle = "手机不在身边时用",
-                                    glyph = "⌨",
+                                    icon = Icons.Outlined.Edit,
                                     onClick = onManualLogin,
                                     previewKey = "action:manual",
                                     onFocused = { focused = fallbackSpotlight },
@@ -245,7 +248,7 @@ fun HomeScreen(
                                     ActionCard(
                                         title = "重新加载",
                                         subtitle = state.rowsError,
-                                        glyph = "↻",
+                                        icon = Icons.Outlined.Refresh,
                                         onClick = { actions.retry() },
                                         accent = true,
                                         previewKey = "action:retry",
@@ -257,7 +260,7 @@ fun HomeScreen(
                                     ActionCard(
                                         title = "检查登录设置",
                                         subtitle = state.serverLabel,
-                                        glyph = "⚙",
+                                        icon = Icons.Outlined.Settings,
                                         onClick = onOpenSettings,
                                         previewKey = "action:settings",
                                         onFocused = { focused = fallbackSpotlight },
@@ -441,7 +444,7 @@ private fun AppsRow(
             ActionCard(
                 title = "系统设置",
                 subtitle = null,
-                glyph = "⚙",
+                icon = Icons.Outlined.Settings,
                 onClick = onSystemSettings,
                 width = CardSizes.AppWidth,
                 height = CardSizes.AppHeight,
@@ -643,8 +646,8 @@ private fun LogoOrTitle(url: String?, title: String) {
             contentScale = ContentScale.Fit,
             alignment = Alignment.CenterStart,
             modifier = Modifier
-                .height(64.dp)
-                .width(340.dp),
+                .height(58.dp)
+                .width(320.dp),
         )
         return
     }
@@ -659,8 +662,8 @@ private fun LogoOrTitle(url: String?, title: String) {
             contentScale = ContentScale.Fit,
             alignment = Alignment.CenterStart,
             modifier = Modifier
-                .height(64.dp)
-                .width(340.dp),
+                .height(58.dp)
+                .width(320.dp),
         )
     } else {
         Headline(title)
