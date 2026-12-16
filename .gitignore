@@ -1,0 +1,14 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+# Signing material: only the encrypted keystore is committed.
+*.jks
+*.p12
+*.keystore
+!signing/*.enc

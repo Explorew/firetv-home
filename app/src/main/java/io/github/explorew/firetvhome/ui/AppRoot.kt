@@ -1,0 +1,70 @@
+package io.github.explorew.firetvhome.ui
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.explorew.firetvhome.HomeViewModel
+
+enum class Screen { HOME, SETTINGS, PHONE_LOGIN, MANUAL_LOGIN }
+
+@Composable
+fun AppRoot(vm: HomeViewModel, homeSignal: Int) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+
+    // Pressing Home (or launching the app again) always lands on the home screen.
+    LaunchedEffect(homeSignal) { if (homeSignal > 0) screen = Screen.HOME }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Palette.Background),
+    ) {
+        AnimatedContent(
+            targetState = screen,
+            transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+            label = "screen",
+        ) { current ->
+            when (current) {
+                Screen.HOME -> HomeScreen(
+                    state = state,
+                    vm = vm,
+                    onOpenSettings = { screen = Screen.SETTINGS },
+                    onPhoneLogin = { screen = Screen.PHONE_LOGIN },
+                    onManualLogin = { screen = Screen.MANUAL_LOGIN },
+                )
+                Screen.SETTINGS -> SettingsScreen(
+                    state = state,
+                    vm = vm,
+                    onBack = { screen = Screen.HOME },
+                    onPhoneLogin = { screen = Screen.PHONE_LOGIN },
+                    onManualLogin = { screen = Screen.MANUAL_LOGIN },
+                )
+                Screen.PHONE_LOGIN -> PhoneLoginScreen(
+                    state = state,
+                    vm = vm,
+                    onDone = { screen = Screen.HOME },
+                    onBack = { screen = if (state.loggedIn) Screen.SETTINGS else Screen.HOME },
+                )
+                Screen.MANUAL_LOGIN -> ManualLoginScreen(
+                    vm = vm,
+                    onDone = { screen = Screen.HOME },
+                    onBack = { screen = if (state.loggedIn) Screen.SETTINGS else Screen.HOME },
+                )
+            }
+        }
+    }
+}

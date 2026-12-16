@@ -1,0 +1,85 @@
+package io.github.explorew.firetvhome.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import java.util.UUID
+
+/** Small typed wrapper over SharedPreferences; safe to construct anywhere. */
+class Prefs(context: Context) {
+    private val sp: SharedPreferences =
+        context.applicationContext.getSharedPreferences("firetv_home", Context.MODE_PRIVATE)
+
+    val deviceId: String
+        get() = sp.getString(KEY_DEVICE_ID, null) ?: UUID.randomUUID().toString().also {
+            sp.edit().putString(KEY_DEVICE_ID, it).apply()
+        }
+
+    var embyServer: String?
+        get() = sp.getString("emby_server", null)
+        set(value) = sp.edit().putString("emby_server", value).apply()
+
+    var embyUserId: String?
+        get() = sp.getString("emby_user_id", null)
+        set(value) = sp.edit().putString("emby_user_id", value).apply()
+
+    var embyUserName: String?
+        get() = sp.getString("emby_user_name", null)
+        set(value) = sp.edit().putString("emby_user_name", value).apply()
+
+    var embyToken: String?
+        get() = sp.getString("emby_token", null)
+        set(value) = sp.edit().putString("emby_token", value).apply()
+
+    var embyServerId: String?
+        get() = sp.getString("emby_server_id", null)
+        set(value) = sp.edit().putString("emby_server_id", value).apply()
+
+    /** Package of the Emby client to open; null means detect automatically. */
+    var embyClientPackage: String?
+        get() = sp.getString("emby_client_package", null)
+        set(value) = sp.edit().putString("emby_client_package", value).apply()
+
+    /** Pinned apps, in display order. */
+    var favoriteApps: List<String>
+        get() = sp.getString("favorite_apps", "").orEmpty().split(',').filter { it.isNotBlank() }
+        set(value) = sp.edit().putString("favorite_apps", value.joinToString(",")).apply()
+
+    var redirectEnabled: Boolean
+        get() = sp.getBoolean("redirect_enabled", true)
+        set(value) = sp.edit().putBoolean("redirect_enabled", value).apply()
+
+    /** Wall-clock millis until which the Home redirect is paused. */
+    var redirectPausedUntil: Long
+        get() = sp.getLong("redirect_paused_until", 0L)
+        set(value) = sp.edit().putLong("redirect_paused_until", value).apply()
+
+    var showBackdrops: Boolean
+        get() = sp.getBoolean("show_backdrops", true)
+        set(value) = sp.edit().putBoolean("show_backdrops", value).apply()
+
+    var recommendationsJson: String?
+        get() = sp.getString("rec_json", null)
+        set(value) = sp.edit().putString("rec_json", value).apply()
+
+    var recommendationsTime: Long
+        get() = sp.getLong("rec_time", 0L)
+        set(value) = sp.edit().putLong("rec_time", value).apply()
+
+    val isLoggedIn: Boolean
+        get() = !embyServer.isNullOrBlank() && !embyToken.isNullOrBlank() && !embyUserId.isNullOrBlank()
+
+    fun clearEmbySession() {
+        sp.edit()
+            .remove("emby_user_id")
+            .remove("emby_user_name")
+            .remove("emby_token")
+            .remove("emby_server_id")
+            .remove("rec_json")
+            .remove("rec_time")
+            .apply()
+    }
+
+    private companion object {
+        const val KEY_DEVICE_ID = "device_id"
+    }
+}

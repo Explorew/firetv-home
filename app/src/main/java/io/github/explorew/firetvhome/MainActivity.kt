@@ -1,0 +1,63 @@
+package io.github.explorew.firetvhome
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.core.content.ContextCompat
+import io.github.explorew.firetvhome.ui.AppRoot
+import io.github.explorew.firetvhome.ui.FireTvHomeTheme
+
+class MainActivity : ComponentActivity() {
+    private val vm: HomeViewModel by viewModels()
+
+    /** Bumped whenever Home is pressed so the UI returns to the home screen. */
+    private val homeSignal = mutableIntStateOf(0)
+
+    private val packageChanges = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            vm.refreshApps(force = false)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            FireTvHomeTheme {
+                AppRoot(vm = vm, homeSignal = homeSignal.intValue)
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addDataScheme("package")
+        }
+        ContextCompat.registerReceiver(this, packageChanges, filter, ContextCompat.RECEIVER_EXPORTED)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        homeSignal.intValue++
+    }
+
+    override fun onResume() {
+        super.onResume()
+        vm.onResume()
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(packageChanges) }
+        super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_FROM_HOME_BUTTON = "from_home_button"
+    }
+}

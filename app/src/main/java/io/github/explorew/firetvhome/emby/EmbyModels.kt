@@ -1,0 +1,79 @@
+package io.github.explorew.firetvhome.emby
+
+import androidx.compose.runtime.Immutable
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class AuthResult(
+    @SerialName("AccessToken") val accessToken: String,
+    @SerialName("User") val user: EmbyUser,
+    @SerialName("ServerId") val serverId: String? = null,
+)
+
+@Serializable
+data class EmbyUser(
+    @SerialName("Id") val id: String,
+    @SerialName("Name") val name: String = "",
+    @SerialName("ServerId") val serverId: String? = null,
+)
+
+@Serializable
+data class ItemsResult(
+    @SerialName("Items") val items: List<EmbyItem> = emptyList(),
+)
+
+@Serializable
+data class UserData(
+    @SerialName("Played") val played: Boolean = false,
+    @SerialName("PlayedPercentage") val playedPercentage: Double? = null,
+)
+
+@Immutable
+@Serializable
+data class EmbyItem(
+    @SerialName("Id") val id: String,
+    @SerialName("Name") val name: String = "",
+    @SerialName("Type") val type: String = "",
+    @SerialName("SeriesName") val seriesName: String? = null,
+    @SerialName("SeriesId") val seriesId: String? = null,
+    @SerialName("SeriesPrimaryImageTag") val seriesPrimaryImageTag: String? = null,
+    @SerialName("ParentIndexNumber") val seasonNumber: Int? = null,
+    @SerialName("IndexNumber") val episodeNumber: Int? = null,
+    @SerialName("ProductionYear") val year: Int? = null,
+    @SerialName("CommunityRating") val rating: Double? = null,
+    @SerialName("OfficialRating") val officialRating: String? = null,
+    @SerialName("Overview") val overview: String? = null,
+    @SerialName("RunTimeTicks") val runTimeTicks: Long? = null,
+    @SerialName("Genres") val genres: List<String> = emptyList(),
+    @SerialName("ImageTags") val imageTags: Map<String, String> = emptyMap(),
+    @SerialName("BackdropImageTags") val backdropImageTags: List<String> = emptyList(),
+    @SerialName("ParentBackdropItemId") val parentBackdropItemId: String? = null,
+    @SerialName("ParentBackdropImageTags") val parentBackdropImageTags: List<String> = emptyList(),
+    @SerialName("UserData") val userData: UserData? = null,
+) {
+    val isEpisode: Boolean get() = type == "Episode"
+
+    /** Show name for episodes, the item's own name otherwise. */
+    val displayTitle: String get() = if (isEpisode) seriesName ?: name else name
+
+    val episodeLabel: String?
+        get() {
+            if (!isEpisode) return null
+            val code = buildString {
+                if (seasonNumber != null) append("S").append(seasonNumber)
+                if (episodeNumber != null) append("E").append(episodeNumber)
+            }
+            return listOf(code, name).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { null }
+        }
+
+    /** Short line under a poster: episode code for episodes, year otherwise. */
+    val caption: String?
+        get() = if (isEpisode) episodeLabel else year?.toString()
+
+    val progress: Float?
+        get() = userData?.playedPercentage?.takeIf { it in 1.0..99.0 }?.let { (it / 100.0).toFloat() }
+
+    val runtimeMinutes: Int?
+        get() = runTimeTicks?.let { (it / 600_000_000L).toInt() }?.takeIf { it > 0 }
+}

@@ -1,0 +1,71 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SIGNING_PASSPHRASE: ${{ secrets.SIGNING_PASSPHRASE }}
+      VERSION_CODE: ${{ github.run_number }}
+      VERSION_NAME: 0.1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Decrypt signing key
+        if: env.SIGNING_PASSPHRASE != ''
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 250000 \
+            -in signing/release.p12.enc -out "$RUNNER_TEMP/release.p12" \
+            -pass env:SIGNING_PASSPHRASE
+          echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+
+      - name: Unit tests
+        run: gradle :app:testReleaseUnitTest --no-daemon --stacktrace
+
+      - name: Build release APK
+        run: >
+          gradle :app:assembleRelease --no-daemon --stacktrace
+          -PversionCode=$VERSION_CODE -PversionName=$VERSION_NAME
+
+      - name: Collect APK
+        run: cp app/build/outputs/apk/release/app-release.apk firetv-home.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firetv-home-${{ env.VERSION_NAME }}
+          path: firetv-home.apk
+          retention-days: 14
+
+      # Only properly signed builds from main are published; the in-app updater
+      # and the stable download link both read the latest release.
+      - name: Publish release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && env.SIGNING_PASSPHRASE != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION_CODE" firetv-home.apk \
+            --title "v$VERSION_NAME" \
+            --notes "Build $VERSION_NAME from ${GITHUB_SHA::7}" \
+            --latest

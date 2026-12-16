@@ -1,0 +1,266 @@
+package io.github.explorew.firetvhome.emby
+
+import io.github.explorew.firetvhome.BuildConfig
+import io.github.explorew.firetvhome.core.Recommender
+import io.github.explorew.firetvhome.core.ServerUrl
+import io.github.explorew.firetvhome.data.Http
+import io.github.explorew.firetvhome.data.Prefs
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+class EmbyException(message: String) : Exception(message)
+
+/**
+ * Read-only Emby API client. It never plays anything: it only lists items for the
+ * home screen, then hands off to the user's Emby app. Request volume is kept low on
+ * purpose because the server may be shared.
+ */
+class EmbyClient(
+    private val prefs: Prefs,
+    private val http: OkHttpClient = Http.client,
+) {
+    companion object {
+        const val CLIENT_NAME = "FireTV Home"
+        const val DEVICE_NAME = "Fire TV"
+
+        val json = Json {
+            ignoreUnknownKeys = true
+            coerceInputValues = true
+            isLenient = true
+            explicitNulls = false
+        }
+
+        private val listFields = mapOf(
+            "Fields" to "Overview,Genres,ProductionYear,CommunityRating,OfficialRating,RunTimeTicks,BackdropImageTags,PrimaryImageAspectRatio",
+            "EnableImageTypes" to "Primary,Backdrop,Thumb",
+            "ImageTypeLimit" to "1",
+            "EnableUserData" to "true",
+        )
+    }
+
+    private val userId: String get() = prefs.embyUserId ?: throw EmbyException("还没有登录 Emby")
+    private val base: String get() = prefs.embyServer ?: throw EmbyException("还没有登录 Emby")
+
+    private fun authorization(userId: String): String =
+        "Emby UserId=\"$userId\", Client=\"$CLIENT_NAME\", Device=\"$DEVICE_NAME\", " +
+            "DeviceId=\"${prefs.deviceId}\", Version=\"${BuildConfig.VERSION_NAME}\""
+
+    suspend fun login(serverInput: String, username: String, password: String): AuthResult =
+        withContext(Dispatchers.IO) {
+            val server = ServerUrl.normalize(serverInput)
+            if (!ServerUrl.isValid(server)) throw EmbyException("服务器地址格式不对")
+            if (username.isBlank()) throw EmbyException("请填写用户名")
+            val url = "$server/emby/Users/AuthenticateByName".toHttpUrlOrNull()
+                ?: throw EmbyException("服务器地址格式不对")
+            val payload = buildJsonObject {
+                put("Username", username.trim())
+                put("Pw", password)
+            }.toString()
+            val request = Request.Builder()
+                .url(url)
+                .header("X-Emby-Authorization", authorization(""))
+                .header("Accept", "application/json")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            val body = execute(request, isLogin = true)
+            val result = decode<AuthResult>(body)
+            prefs.embyServer = server
+            prefs.embyUserId = result.user.id
+            prefs.embyUserName = result.user.name.ifBlank { username.trim() }
+            prefs.embyToken = result.accessToken
+            prefs.embyServerId = result.serverId ?: result.user.serverId
+            prefs.recommendationsJson = null
+            prefs.recommendationsTime = 0L
+            result
+        }
+
+    /** Best effort: tells the server to drop this device's session. */
+    suspend fun logout() = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "$base/emby/Sessions/Logout".toHttpUrlOrNull() ?: return@runCatching
+            val request = authed(Request.Builder().url(url)).post(ByteArray(0).toRequestBody()).build()
+            http.newCall(request).execute().close()
+        }
+        prefs.clearEmbySession()
+    }
+
+    suspend fun resume(limit: Int = 20): List<EmbyItem> = items(
+        "/emby/Users/$userId/Items/Resume",
+        listFields + mapOf("Limit" to "$limit", "MediaTypes" to "Video", "Recursive" to "true"),
+    )
+
+    suspend fun nextUp(limit: Int = 20): List<EmbyItem> = items(
+        "/emby/Shows/NextUp",
+        listFields + mapOf("UserId" to userId, "Limit" to "$limit"),
+    )
+
+    suspend fun latest(limit: Int = 24): List<EmbyItem> {
+        val body = get(
+            "/emby/Users/$userId/Items/Latest",
+            listFields + mapOf("Limit" to "$limit", "GroupItems" to "true"),
+        )
+        return decode<List<EmbyItem>>(body)
+    }
+
+    /**
+     * "Because you watched": similar titles to the last few things the user
+     * finished, interleaved, minus anything already watched. At most six requests.
+     */
+    suspend fun recommendations(limit: Int = 24): List<EmbyItem> = coroutineScope {
+        val recent = items(
+            "/emby/Users/$userId/Items",
+            mapOf(
+                "SortBy" to "DatePlayed",
+                "SortOrder" to "Descending",
+                "Filters" to "IsPlayed",
+                "Recursive" to "true",
+                "IncludeItemTypes" to "Movie,Episode",
+                "Limit" to "20",
+                "Fields" to "SeriesId",
+                "EnableImages" to "false",
+            ),
+        )
+        val seeds = recent
+            .map { item -> item.seriesId?.takeIf { item.isEpisode && it.isNotBlank() } ?: item.id }
+            .distinct()
+            .take(5)
+        val similar = seeds.map { seed ->
+            async {
+                runCatching {
+                    items("/emby/Items/$seed/Similar", listFields + mapOf("UserId" to userId, "Limit" to "12"))
+                }.getOrDefault(emptyList())
+            }
+        }.awaitAll()
+        val picked = Recommender.interleave(
+            lists = similar,
+            limit = limit,
+            exclude = seeds.toSet(),
+            id = { it.id },
+            reject = { it.userData?.played == true },
+        )
+        if (picked.size >= 8) return@coroutineScope picked
+        // New account or no history yet: fill with unwatched titles at random.
+        val filler = runCatching {
+            items(
+                "/emby/Users/$userId/Items",
+                listFields + mapOf(
+                    "SortBy" to "Random",
+                    "Filters" to "IsUnplayed",
+                    "Recursive" to "true",
+                    "IncludeItemTypes" to "Movie,Series",
+                    "Limit" to "${limit - picked.size}",
+                ),
+            )
+        }.getOrDefault(emptyList())
+        (picked + filler).distinctBy { it.id }.take(limit)
+    }
+
+    // ---- images -------------------------------------------------------------------
+
+    fun posterUrl(item: EmbyItem, heightPx: Int): String? {
+        val server = prefs.embyServer ?: return null
+        val seriesTag = item.seriesPrimaryImageTag
+        return when {
+            item.isEpisode && item.seriesId != null && seriesTag != null ->
+                "$server/emby/Items/${item.seriesId}/Images/Primary?maxHeight=$heightPx&quality=85&tag=$seriesTag"
+            item.imageTags["Primary"] != null ->
+                "$server/emby/Items/${item.id}/Images/Primary?maxHeight=$heightPx&quality=85&tag=${item.imageTags["Primary"]}"
+            else -> null
+        }
+    }
+
+    /** 16:9 artwork: the episode still for episodes, Thumb or backdrop for everything else. */
+    fun thumbUrl(item: EmbyItem, widthPx: Int): String? {
+        val server = prefs.embyServer ?: return null
+        val primary = item.imageTags["Primary"]
+        val thumb = item.imageTags["Thumb"]
+        return when {
+            item.isEpisode && primary != null ->
+                "$server/emby/Items/${item.id}/Images/Primary?maxWidth=$widthPx&quality=85&tag=$primary"
+            thumb != null ->
+                "$server/emby/Items/${item.id}/Images/Thumb?maxWidth=$widthPx&quality=85&tag=$thumb"
+            else -> backdropUrl(item, widthPx)
+        }
+    }
+
+    fun backdropUrl(item: EmbyItem, widthPx: Int): String? {
+        val server = prefs.embyServer ?: return null
+        return when {
+            item.backdropImageTags.isNotEmpty() ->
+                "$server/emby/Items/${item.id}/Images/Backdrop/0?maxWidth=$widthPx&quality=75&tag=${item.backdropImageTags[0]}"
+            item.parentBackdropItemId != null && item.parentBackdropImageTags.isNotEmpty() ->
+                "$server/emby/Items/${item.parentBackdropItemId}/Images/Backdrop/0?maxWidth=$widthPx&quality=75" +
+                    "&tag=${item.parentBackdropImageTags[0]}"
+            else -> null
+        }
+    }
+
+    // ---- plumbing -----------------------------------------------------------------
+
+    private suspend fun items(path: String, params: Map<String, String>): List<EmbyItem> =
+        decode<ItemsResult>(get(path, params)).items
+
+    private suspend fun get(path: String, params: Map<String, String>): String = withContext(Dispatchers.IO) {
+        val url = (base + path).toHttpUrlOrNull()?.newBuilder()?.apply {
+            params.forEach { (k, v) -> addQueryParameter(k, v) }
+        }?.build() ?: throw EmbyException("服务器地址格式不对")
+        execute(authed(Request.Builder().url(url)).get().build(), isLogin = false)
+    }
+
+    private fun authed(builder: Request.Builder): Request.Builder = builder
+        .header("X-Emby-Authorization", authorization(prefs.embyUserId.orEmpty()))
+        .header("X-Emby-Token", prefs.embyToken.orEmpty())
+        .header("Accept", "application/json")
+
+    private fun execute(request: Request, isLogin: Boolean): String {
+        try {
+            http.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                when {
+                    response.isSuccessful -> return body
+                    response.code == 401 && isLogin -> throw EmbyException("用户名或密码不对")
+                    response.code == 401 -> throw EmbyException("登录已失效，请在设置里重新登录")
+                    response.code == 403 -> throw EmbyException("服务器拒绝了请求（403），这条线路可能不允许这个客户端")
+                    response.code == 404 -> throw EmbyException("服务器上找不到这个接口（404），地址对吗？")
+                    response.code >= 500 -> throw EmbyException("服务器出错了（${response.code}），稍后再试")
+                    else -> throw EmbyException("请求失败（HTTP ${response.code}）")
+                }
+            }
+        } catch (e: EmbyException) {
+            throw e
+        } catch (e: UnknownHostException) {
+            throw EmbyException("找不到服务器，检查一下地址或网络")
+        } catch (e: SocketTimeoutException) {
+            throw EmbyException("服务器响应超时")
+        } catch (e: SSLException) {
+            throw EmbyException("安全连接失败，地址是不是应该用 http://？")
+        } catch (e: IOException) {
+            throw EmbyException("连不上服务器：${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    private inline fun <reified T> decode(body: String): T = try {
+        json.decodeFromString<T>(body)
+    } catch (e: SerializationException) {
+        throw EmbyException("服务器返回的内容看不懂，地址是 Emby 服务器吗？")
+    } catch (e: IllegalArgumentException) {
+        throw EmbyException("服务器返回的内容看不懂，地址是 Emby 服务器吗？")
+    }
+}

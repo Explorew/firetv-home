@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only window-state events from Amazon's launcher are delivered, and window
+     content is never read, so the service costs next to nothing while idle. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/redirect_service_description"
+    android:notificationTimeout="0"
+    android:packageNames="com.amazon.tv.launcher" />
