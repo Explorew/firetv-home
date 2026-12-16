@@ -190,14 +190,17 @@ class WalkthroughTest {
 
         fun banner(name: String) = load("banner_$name")
 
-        val apps = listOf(
-            AppEntry("media", "影音中心", banner("media"), null),
-            AppEntry("video", "视频站", banner("video"), null),
-            AppEntry("music", "音乐", banner("music"), null),
-            AppEntry("send", "文件快传", banner("send"), null),
-            AppEntry("down", "下载器", banner("down"), null),
-            AppEntry("web", "浏览器", banner("web"), null),
-        )
+        // Lazy: bitmaps can only be decoded once Paparazzi has loaded its native renderer.
+        val apps by lazy {
+            listOf(
+                AppEntry("media", "影音中心", banner("media"), null),
+                AppEntry("video", "视频站", banner("video"), null),
+                AppEntry("music", "音乐", banner("music"), null),
+                AppEntry("send", "文件快传", banner("send"), null),
+                AppEntry("down", "下载器", banner("down"), null),
+                AppEntry("web", "浏览器", banner("web"), null),
+            )
+        }
 
         fun movie(id: String, name: String, year: Int, rating: Double, genres: List<String>, overview: String, minutes: Int = 112) =
             EmbyItem(
@@ -274,7 +277,9 @@ class WalkthroughTest {
             movie("l${i + 1}", title, 2024, 7.5, listOf("剧情"), "最近加入片库。")
         }
 
-        val library = HomeState(
+        val library by lazy { libraryState() }
+
+        private fun libraryState() = HomeState(
             loggedIn = true,
             userName = "小王",
             serverLabel = "emby.example.com",
