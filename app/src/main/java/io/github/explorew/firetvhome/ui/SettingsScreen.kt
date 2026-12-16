@@ -1,6 +1,5 @@
 package io.github.explorew.firetvhome.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -47,7 +46,7 @@ fun SettingsScreen(
     onPhoneLogin: () -> Unit,
     onManualLogin: () -> Unit,
 ) {
-    BackHandler { onBack() }
+    SafeBackHandler { onBack() }
     val context = LocalContext.current
     val prefs = remember { Prefs(context) }
 

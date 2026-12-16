@@ -1,6 +1,5 @@
 package io.github.explorew.firetvhome.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -43,7 +42,7 @@ import kotlinx.coroutines.launch
 /** Shows a QR code; the phone opens a small form served by the TV itself. */
 @Composable
 fun PhoneLoginScreen(state: HomeState, vm: HomeViewModel, onDone: () -> Unit, onBack: () -> Unit) {
-    BackHandler { onBack() }
+    SafeBackHandler { onBack() }
     val loginCountAtOpen = remember { state.loginCount }
     LaunchedEffect(state.loginCount) {
         if (state.loginCount != loginCountAtOpen) onDone()
@@ -128,7 +127,7 @@ private fun Step(number: Int, text: String) {
 /** Fallback login with the remote and on-screen keyboard. */
 @Composable
 fun ManualLoginScreen(vm: HomeViewModel, onDone: () -> Unit, onBack: () -> Unit) {
-    BackHandler { onBack() }
+    SafeBackHandler { onBack() }
     val scope = rememberCoroutineScope()
     var server by remember { mutableStateOf("") }
     var user by remember { mutableStateOf("") }

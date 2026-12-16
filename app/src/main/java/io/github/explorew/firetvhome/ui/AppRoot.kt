@@ -12,9 +12,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.explorew.firetvhome.HomeViewModel
 
@@ -23,6 +25,8 @@ enum class Screen { HOME, SETTINGS, PHONE_LOGIN, MANUAL_LOGIN }
 @Composable
 fun AppRoot(vm: HomeViewModel, homeSignal: Int) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val actions = remember(vm) { ViewModelHomeActions(vm, context) }
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
 
     // Pressing Home (or launching the app again) always lands on the home screen.
@@ -41,7 +45,7 @@ fun AppRoot(vm: HomeViewModel, homeSignal: Int) {
             when (current) {
                 Screen.HOME -> HomeScreen(
                     state = state,
-                    vm = vm,
+                    actions = actions,
                     onOpenSettings = { screen = Screen.SETTINGS },
                     onPhoneLogin = { screen = Screen.PHONE_LOGIN },
                     onManualLogin = { screen = Screen.MANUAL_LOGIN },

@@ -2,7 +2,6 @@ package io.github.explorew.firetvhome.ui
 
 import android.content.Context
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -65,14 +64,10 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import io.github.explorew.firetvhome.HomeState
-import io.github.explorew.firetvhome.HomeViewModel
 import io.github.explorew.firetvhome.MediaRow
 import io.github.explorew.firetvhome.RowKind
 import io.github.explorew.firetvhome.data.AppEntry
-import io.github.explorew.firetvhome.data.AppsRepository
-import io.github.explorew.firetvhome.data.Prefs
 import io.github.explorew.firetvhome.emby.EmbyItem
-import io.github.explorew.firetvhome.emby.EmbyLauncher
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -94,7 +89,7 @@ private const val BACKDROP_HEIGHT_PX = 720
 @Composable
 fun HomeScreen(
     state: HomeState,
-    vm: HomeViewModel,
+    actions: HomeActions,
     onOpenSettings: () -> Unit,
     onPhoneLogin: () -> Unit,
     onManualLogin: () -> Unit,
@@ -105,7 +100,7 @@ fun HomeScreen(
     val widePx = with(density) { CardSizes.WideWidth.roundToPx() }
 
     // A launcher never closes on Back.
-    BackHandler(enabled = true) { }
+    SafeBackHandler(enabled = true) { }
 
     var focused by remember { mutableStateOf<Spotlight?>(null) }
     var userMoved by remember { mutableStateOf(false) }
@@ -128,15 +123,14 @@ fun HomeScreen(
     }
     val backdropUrl by produceState<String?>(initialValue = null, spotlight, state.showBackdrops) {
         val url = (spotlight as? Spotlight.Media)?.item?.takeIf { state.showBackdrops }
-            ?.let { vm.emby.backdropUrl(it, BACKDROP_WIDTH_PX) }
+            ?.let { actions.backdropUrl(it, BACKDROP_WIDTH_PX) }
         delay(if (url == null) 0 else 220)
         value = url
     }
 
-    val openItem: (EmbyItem) -> Unit = remember(vm) {
+    val openItem: (EmbyItem) -> Unit = remember(actions) {
         { item ->
-            val prefs = Prefs(context)
-            if (!EmbyLauncher.open(context, item, prefs)) {
+            if (!actions.openItem(item)) {
                 Toast.makeText(context, "没找到 Emby 客户端，请在“设置”里选择一个", Toast.LENGTH_LONG).show()
             }
         }
@@ -169,7 +163,7 @@ fun HomeScreen(
         Backdrop(url = backdropUrl, modifier = Modifier.fillMaxSize())
 
         Column(Modifier.fillMaxSize()) {
-            TopBar(state, vm, onOpenSettings)
+            TopBar(state, actions, onOpenSettings)
             SpotlightPanel(
                 spotlight = spotlight,
                 modifier = Modifier
@@ -216,7 +210,7 @@ fun HomeScreen(
                                     ActionCard(
                                         title = "重新加载",
                                         subtitle = state.rowsError,
-                                        onClick = { vm.refreshRows() },
+                                        onClick = { actions.retry() },
                                         accent = true,
                                         modifier = Modifier
                                             .focusRequester(firstFocus)
@@ -244,8 +238,8 @@ fun HomeScreen(
                             row = row,
                             firstItemModifier = if (rowIndex == 0) Modifier.focusRequester(firstFocus) else Modifier,
                             imageUrl = { item ->
-                                if (row.kind.isWide) vm.emby.thumbUrl(item, widePx)
-                                else vm.emby.posterUrl(item, posterPx)
+                                if (row.kind.isWide) actions.thumbUrl(item, widePx)
+                                else actions.posterUrl(item, posterPx)
                             },
                             onFocus = { focused = Spotlight.Media(it) },
                             onClick = openItem,
@@ -258,16 +252,16 @@ fun HomeScreen(
                         apps = state.apps,
                         appsLoaded = state.appsLoaded,
                         firstItemModifier = if (firstRowKey == "apps") Modifier.focusRequester(firstFocus) else Modifier,
-                        isPinned = vm::isFavorite,
+                        isPinned = actions::isPinned,
                         onFocus = { app, pinned -> focused = Spotlight.App(app, pinned) },
                         onClick = { app ->
-                            if (!AppsRepository.launch(context, app.packageName)) {
+                            if (!actions.openApp(app)) {
                                 Toast.makeText(context, "打不开 ${app.label}", Toast.LENGTH_SHORT).show()
                             }
                         },
                         onTogglePin = { app ->
-                            vm.toggleFavorite(app.packageName)
-                            val pinned = vm.isFavorite(app.packageName)
+                            actions.togglePin(app.packageName)
+                            val pinned = actions.isPinned(app.packageName)
                             focused = Spotlight.App(app, pinned)
                             Toast.makeText(
                                 context,
@@ -275,7 +269,7 @@ fun HomeScreen(
                                 Toast.LENGTH_SHORT,
                             ).show()
                         },
-                        onSystemSettings = { AppsRepository.openSystemSettings(context) },
+                        onSystemSettings = { actions.openSystemSettings() },
                         onSystemSettingsFocus = {
                             focused = Spotlight.Message("Fire TV 系统设置", "网络、显示与声音、开发者选项等都在这里。")
                         },
@@ -402,7 +396,7 @@ private fun PlaceholderCard(width: Dp = CardSizes.PosterWidth, height: Dp = Card
 // ---- top area -----------------------------------------------------------------------------
 
 @Composable
-private fun TopBar(state: HomeState, vm: HomeViewModel, onOpenSettings: () -> Unit) {
+private fun TopBar(state: HomeState, actions: HomeActions, onOpenSettings: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -422,7 +416,7 @@ private fun TopBar(state: HomeState, vm: HomeViewModel, onOpenSettings: () -> Un
             PillButton(
                 text = if (progress != null) "正在下载 ${(progress * 100).toInt()}%" else "新版本 ${update.versionName}",
                 highlighted = true,
-                onClick = { vm.installUpdate() },
+                onClick = { actions.installUpdate() },
             )
             Spacer(Modifier.width(12.dp))
         }

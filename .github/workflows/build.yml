@@ -41,8 +41,25 @@ jobs:
             -pass env:SIGNING_PASSPHRASE
           echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
 
-      - name: Unit tests
-        run: gradle :app:testReleaseUnitTest --no-daemon --stacktrace
+      # Runs the unit tests and renders the UI screenshots (Paparazzi, Fire TV 1080p config).
+      - name: Unit and screenshot tests
+        run: gradle :app:recordPaparazziDebug --no-daemon --stacktrace
+
+      - name: Publish screenshots
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          out=$(mktemp -d)
+          cp app/src/test/snapshots/images/*.png "$out"/
+          cd "$out"
+          git init -q -b screenshots
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Screenshots for ${GITHUB_SHA::7}"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" screenshots
 
       - name: Build release APK
         run: >

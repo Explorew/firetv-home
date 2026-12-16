@@ -5,6 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+    id("app.cash.paparazzi")
 }
 
 // CI passes -PversionCode=<run number>; local builds fall back to 1.
@@ -17,7 +18,7 @@ val keystorePassword: String? = System.getenv("SIGNING_PASSPHRASE")
 
 android {
     namespace = "io.github.explorew.firetvhome"
-    compileSdk = 35
+    compileSdk = 34
 
     defaultConfig {
         applicationId = "io.github.explorew.firetvhome"
@@ -98,7 +99,7 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.tv:tv-material:1.0.0")
 
-    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
