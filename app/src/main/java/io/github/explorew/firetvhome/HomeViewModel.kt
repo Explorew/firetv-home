@@ -21,7 +21,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -32,7 +35,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 
-enum class RowKind { RESUME, NEXT_UP, RECOMMENDED, LATEST }
+enum class RowKind { RESUME, NEXT_UP, FAVORITES, RECOMMENDED, LATEST }
 
 @Immutable
 @Serializable
@@ -76,6 +79,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     )
     val state: StateFlow<HomeState> = _state.asStateFlow()
 
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    /** Short confirmations ("已收藏") and errors, shown as toasts. */
+    val messages: SharedFlow<String> = _messages
+
     private var rowsJob: Job? = null
     private var updateJob: Job? = null
     private var lastRowsRefresh = 0L
@@ -106,14 +114,14 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun toggleFavorite(packageName: String) {
+    fun togglePinned(packageName: String) {
         val favorites = prefs.favoriteApps.toMutableList()
         if (!favorites.remove(packageName)) favorites.add(0, packageName)
         prefs.favoriteApps = favorites
         _state.update { it.copy(apps = orderApps(it.apps)) }
     }
 
-    fun isFavorite(packageName: String) = packageName in prefs.favoriteApps
+    fun isPinned(packageName: String) = packageName in prefs.favoriteApps
 
     private fun orderApps(apps: List<AppEntry>): List<AppEntry> {
         val favorites = prefs.favoriteApps
@@ -135,8 +143,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(loggedIn = true, loadingRows = true) }
             val resume = async { attempt { emby.resume() } }
             val nextUp = async { attempt { emby.nextUp() } }
+            val favorites = async { attempt { emby.favorites() } }
             val recommended = async { attempt { cachedRecommendations(forceRecommendations) } }
             val latest = async { attempt { emby.latest() } }
+            val dismissed = prefs.dismissedIds.toSet()
 
             val resumeItems = resume.await()
             val resumeIds = resumeItems.getOrNull().orEmpty().map { it.id }.toSet()
@@ -145,8 +155,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             val results = listOf(
                 Triple(RowKind.RESUME, "继续观看", resumeItems),
                 Triple(RowKind.NEXT_UP, "接着看下一集", nextUp.await().map { list -> list.filter { it.id !in resumeIds } }),
-                Triple(RowKind.RECOMMENDED, "为你推荐", rec.map { it.items }),
-                Triple(RowKind.LATEST, "最近添加", latest.await()),
+                Triple(RowKind.FAVORITES, RowEdits.FAVORITES_TITLE, favorites.await()),
+                Triple(RowKind.RECOMMENDED, "为你推荐", rec.map { r -> r.items.filterNot { it.id in dismissed } }),
+                Triple(RowKind.LATEST, "最近添加", latest.await().map { list -> list.filterNot { it.id in dismissed } }),
             )
             val rows = results.mapNotNull { (kind, title, result) ->
                 result.getOrNull()?.distinctBy { it.id }?.takeIf { it.isNotEmpty() }?.let { items ->
@@ -179,10 +190,58 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         if (!force && cached != null && age in 0 until RECOMMENDATIONS_TTL_MS) {
             runCatching { return EmbyClient.json.decodeFromString<Recommendations>(cached) }
         }
-        val fresh = emby.recommendations()
+        val fresh = emby.recommendations(dismissed = prefs.dismissedIds.toSet())
         prefs.recommendationsJson = EmbyClient.json.encodeToString(fresh)
         prefs.recommendationsTime = System.currentTimeMillis()
         return fresh
+    }
+
+    // ---- item actions (optimistic: the screen changes first, the server follows) ---------
+
+    fun setFavorite(item: EmbyItem, favorite: Boolean) {
+        val before = _state.value.rows
+        _state.update { it.copy(rows = RowEdits.setFavorite(it.rows, item, favorite)) }
+        _messages.tryEmit(if (favorite) "已收藏《${item.displayTitle}》" else "已取消收藏")
+        viewModelScope.launch {
+            try {
+                emby.setFavorite(item.id, favorite)
+                saveCachedRows(_state.value.rows)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(rows = before) }
+                _messages.tryEmit("收藏没成功：${e.message}")
+                Diagnostics.log("收藏失败：${e.message}")
+            }
+        }
+    }
+
+    fun setPlayed(item: EmbyItem, played: Boolean) {
+        val before = _state.value.rows
+        _state.update { it.copy(rows = RowEdits.setPlayed(it.rows, item, played)) }
+        _messages.tryEmit(if (played) "已标记为看过" else "已标记为没看过")
+        viewModelScope.launch {
+            try {
+                emby.setPlayed(item.id, played)
+                // Give the server a moment, then pick up the new "next episode".
+                delay(1500)
+                refreshRows()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(rows = before) }
+                _messages.tryEmit("标记没成功：${e.message}")
+                Diagnostics.log("标记已看失败：${e.message}")
+            }
+        }
+    }
+
+    /** "Not interested": remembered on this TV and used to filter discovery rows. */
+    fun dismiss(item: EmbyItem) {
+        prefs.dismissedIds = listOfNotNull(item.id, item.seriesId) + prefs.dismissedIds
+        _state.update { it.copy(rows = RowEdits.dismiss(it.rows, item)) }
+        _messages.tryEmit("以后不再推荐《${item.displayTitle}》")
+        viewModelScope.launch { saveCachedRows(_state.value.rows) }
     }
 
     /** Blocking login for the phone-setup web page thread. Returns an error message or null. */

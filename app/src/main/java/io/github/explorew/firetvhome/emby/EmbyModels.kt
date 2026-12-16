@@ -27,6 +27,7 @@ data class ItemsResult(
 data class UserData(
     @SerialName("Played") val played: Boolean = false,
     @SerialName("PlayedPercentage") val playedPercentage: Double? = null,
+    @SerialName("IsFavorite") val isFavorite: Boolean = false,
 )
 
 @Immutable
@@ -55,6 +56,10 @@ data class EmbyItem(
     @SerialName("UserData") val userData: UserData? = null,
 ) {
     val isEpisode: Boolean get() = type == "Episode"
+
+    val isFavorite: Boolean get() = userData?.isFavorite == true
+
+    fun withUserData(change: (UserData) -> UserData): EmbyItem = copy(userData = change(userData ?: UserData()))
 
     /** Show name for episodes, the item's own name otherwise. */
     val displayTitle: String get() = if (isEpisode) seriesName ?: name else name

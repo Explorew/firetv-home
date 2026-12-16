@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.flow.Flow
 import io.github.explorew.firetvhome.HomeViewModel
 import io.github.explorew.firetvhome.data.AppEntry
 import io.github.explorew.firetvhome.data.AppsRepository
@@ -24,6 +25,16 @@ interface HomeActions {
     fun togglePin(packageName: String)
     fun retry()
     fun installUpdate()
+
+    fun setFavorite(item: EmbyItem, favorite: Boolean)
+    fun setPlayed(item: EmbyItem, played: Boolean)
+    fun dismiss(item: EmbyItem)
+    fun openSeries(item: EmbyItem): Boolean
+    fun openAppInfo(app: AppEntry): Boolean
+    fun uninstall(app: AppEntry): Boolean
+
+    /** Short confirmations and errors to show as toasts. */
+    val messages: Flow<String>
 }
 
 class ViewModelHomeActions(private val vm: HomeViewModel, private val context: Context) : HomeActions {
@@ -36,10 +47,20 @@ class ViewModelHomeActions(private val vm: HomeViewModel, private val context: C
     override fun openItem(item: EmbyItem) = EmbyLauncher.open(context, item, prefs)
     override fun openApp(app: AppEntry) = AppsRepository.launch(context, app.packageName)
     override fun openSystemSettings() = AppsRepository.openSystemSettings(context)
-    override fun isPinned(packageName: String) = vm.isFavorite(packageName)
-    override fun togglePin(packageName: String) = vm.toggleFavorite(packageName)
+    override fun isPinned(packageName: String) = vm.isPinned(packageName)
+    override fun togglePin(packageName: String) = vm.togglePinned(packageName)
     override fun retry() = vm.refreshRows()
     override fun installUpdate() = vm.installUpdate()
+    override fun setFavorite(item: EmbyItem, favorite: Boolean) = vm.setFavorite(item, favorite)
+    override fun setPlayed(item: EmbyItem, played: Boolean) = vm.setPlayed(item, played)
+    override fun dismiss(item: EmbyItem) = vm.dismiss(item)
+    override fun openSeries(item: EmbyItem): Boolean {
+        val seriesId = item.seriesId ?: return false
+        return EmbyLauncher.open(context, item.copy(id = seriesId, type = "Series"), prefs)
+    }
+    override fun openAppInfo(app: AppEntry) = AppsRepository.openAppInfo(context, app.packageName)
+    override fun uninstall(app: AppEntry) = AppsRepository.uninstall(context, app.packageName)
+    override val messages: Flow<String> get() = vm.messages
 }
 
 /** BackHandler that is a no-op where no dispatcher exists (previews, screenshot tests). */

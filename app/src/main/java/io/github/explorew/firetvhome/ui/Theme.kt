@@ -23,6 +23,7 @@ object Palette {
     val Error = Color(0xFFFF8A8A)
     val Success = Color(0xFF8EE6A8)
     val FocusBorder = Color(0xFFFFFFFF)
+    val Favorite = Color(0xFFFF6B8A)
 }
 
 private val TvTypography = Typography(

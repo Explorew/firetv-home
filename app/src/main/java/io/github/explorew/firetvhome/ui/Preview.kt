@@ -14,3 +14,6 @@ val LocalPreviewFocus = staticCompositionLocalOf<String?> { null }
 
 /** Index the main list starts scrolled to. */
 val LocalPreviewScroll = staticCompositionLocalOf { 0 }
+
+/** Opens the long-press menu for this key ("item:42" / "app:pkg"), drawn inline. */
+val LocalPreviewMenu = staticCompositionLocalOf<String?> { null }

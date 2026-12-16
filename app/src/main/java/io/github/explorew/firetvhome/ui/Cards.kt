@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -173,11 +175,14 @@ fun PosterCard(
     imageUrl: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
+    favorite: Boolean = false,
     previewKey: String? = null,
     onFocused: () -> Unit = {},
 ) {
     TvCard(
         onClick = onClick,
+        onLongClick = onLongClick,
         width = CardSizes.PosterWidth,
         height = CardSizes.PosterHeight,
         modifier = modifier,
@@ -186,6 +191,7 @@ fun PosterCard(
     ) {
         ArtworkPlaceholder(title)
         RemoteImage(imageUrl, title, CardSizes.PosterWidth, CardSizes.PosterHeight, Modifier.fillMaxSize())
+        if (favorite) FavoriteBadge(Modifier.align(Alignment.TopEnd))
     }
 }
 
@@ -199,11 +205,14 @@ fun WideCard(
     progress: Float?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
+    favorite: Boolean = false,
     previewKey: String? = null,
     onFocused: () -> Unit = {},
 ) {
     TvCard(
         onClick = onClick,
+        onLongClick = onLongClick,
         width = CardSizes.WideWidth,
         height = CardSizes.WideHeight,
         modifier = modifier,
@@ -217,6 +226,7 @@ fun WideCard(
                 .background(Brush.linearGradient(listOf(Palette.SurfaceRaised, Palette.Surface))),
         )
         RemoteImage(imageUrl, title, CardSizes.WideWidth, CardSizes.WideHeight, Modifier.fillMaxSize())
+        if (favorite) FavoriteBadge(Modifier.align(Alignment.TopEnd))
         Column(
             Modifier
                 .align(Alignment.BottomStart)
@@ -265,6 +275,21 @@ fun WideCard(
                 )
             }
         }
+    }
+}
+
+/** Small heart in a dark disc, top-right of a card. */
+@Composable
+fun FavoriteBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .padding(7.dp)
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(Color(0xB3000000)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Filled.Favorite, contentDescription = "已收藏", tint = Palette.Favorite, modifier = Modifier.size(14.dp))
     }
 }
 

@@ -64,6 +64,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("show_backdrops", true)
         set(value) = sp.edit().putBoolean("show_backdrops", value).apply()
 
+    /** Items (and shows) the user marked "not interested", newest first, capped. */
+    var dismissedIds: List<String>
+        get() = sp.getString("dismissed_ids", "").orEmpty().split(',').filter { it.isNotBlank() }
+        set(value) = sp.edit().putString("dismissed_ids", value.distinct().take(500).joinToString(",")).apply()
+
     var recommendationsJson: String?
         get() = sp.getString("rec_json", null)
         set(value) = sp.edit().putString("rec_json", value).apply()

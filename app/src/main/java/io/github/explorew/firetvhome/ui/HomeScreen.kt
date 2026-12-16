@@ -32,6 +32,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.List as ListIcon
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.Refresh
@@ -100,6 +109,13 @@ private sealed interface Spotlight {
     data class Message(val title: String, val body: String?, val eyebrow: String? = null) : Spotlight
 }
 
+/** What the long-press menu is open for. */
+@Immutable
+private sealed interface MenuTarget {
+    data class Media(val item: EmbyItem, val kind: RowKind) : MenuTarget
+    data class App(val app: AppEntry) : MenuTarget
+}
+
 private val ScreenPadding = 52.dp
 private const val BACKDROP_WIDTH_PX = 1280
 private const val BACKDROP_HEIGHT_PX = 720
@@ -126,6 +142,11 @@ fun HomeScreen(
     var focused by remember { mutableStateOf(previewSpotlight(previewFocus, state)) }
     var userMoved by remember { mutableStateOf(false) }
     val firstFocus = remember { FocusRequester() }
+    var menu by remember { mutableStateOf(previewMenu(LocalPreviewMenu.current, state)) }
+
+    LaunchedEffect(actions) {
+        actions.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+    }
 
     val fallbackSpotlight: Spotlight = when {
         !state.loggedIn -> Spotlight.Message(
@@ -291,6 +312,7 @@ fun HomeScreen(
                             },
                             onFocus = { focused = Spotlight.Media(it) },
                             onClick = openItem,
+                            onMenu = { menu = MenuTarget.Media(it, row.kind) },
                         )
                     }
                 }
@@ -307,16 +329,7 @@ fun HomeScreen(
                                 Toast.makeText(context, "打不开 ${app.label}", Toast.LENGTH_SHORT).show()
                             }
                         },
-                        onTogglePin = { app ->
-                            actions.togglePin(app.packageName)
-                            val pinned = actions.isPinned(app.packageName)
-                            focused = Spotlight.App(app, pinned)
-                            Toast.makeText(
-                                context,
-                                if (pinned) "已固定 ${app.label}" else "已取消固定 ${app.label}",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        },
+                        onMenu = { app -> menu = MenuTarget.App(app) },
                         onSystemSettings = { actions.openSystemSettings() },
                         onSystemSettingsFocus = {
                             focused = Spotlight.Message("系统设置", "网络、显示与声音、开发者选项……都在 Fire TV 自带的设置里。", eyebrow = "Fire TV")
@@ -325,7 +338,105 @@ fun HomeScreen(
                 }
             }
         }
+
+        menu?.let { target ->
+            ItemMenu(
+                target = target,
+                actions = actions,
+                posterPx = posterPx,
+                widePx = widePx,
+                onOpen = openItem,
+                onPinChanged = { app, pinned -> focused = Spotlight.App(app, pinned) },
+                onDismiss = { menu = null },
+            )
+        }
     }
+}
+
+@Composable
+private fun ItemMenu(
+    target: MenuTarget,
+    actions: HomeActions,
+    posterPx: Int,
+    widePx: Int,
+    onOpen: (EmbyItem) -> Unit,
+    onPinChanged: (AppEntry, Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    when (target) {
+        is MenuTarget.Media -> {
+            val item = target.item
+            val art = actions.thumbUrl(item, widePx) ?: actions.backdropUrl(item, widePx)
+            ActionMenu(
+                eyebrow = if (item.isEpisode || item.type == "Series") "剧集" else "电影",
+                title = item.displayTitle,
+                subtitle = item.episodeLabel ?: item.year?.toString(),
+                onDismiss = onDismiss,
+                artwork = { RemoteImage(art, item.displayTitle, 358.dp, 201.dp, Modifier.fillMaxSize()) },
+                actions = buildList {
+                    add(MenuAction("open", "在 Emby 中打开", Icons.Outlined.PlayArrow) { onOpen(item) })
+                    if (item.isEpisode && item.seriesId != null) {
+                        add(MenuAction("series", "打开整部剧", Icons.AutoMirrored.Outlined.ListIcon) { actions.openSeries(item) })
+                    }
+                    if (item.isFavorite) {
+                        add(MenuAction("fav", "取消收藏", Icons.Filled.Favorite, "和其他 Emby 客户端同步") { actions.setFavorite(item, false) })
+                    } else {
+                        add(MenuAction("fav", "收藏", Icons.Outlined.FavoriteBorder, "和其他 Emby 客户端同步") { actions.setFavorite(item, true) })
+                    }
+                    if (item.userData?.played == true) {
+                        add(MenuAction("played", "标记为没看过", Icons.Outlined.Refresh) { actions.setPlayed(item, false) })
+                    } else {
+                        add(MenuAction("played", "标记为看过", Icons.Outlined.CheckCircle) { actions.setPlayed(item, true) })
+                    }
+                    if (target.kind == RowKind.RECOMMENDED || target.kind == RowKind.LATEST) {
+                        add(
+                            MenuAction("dismiss", "不感兴趣", Icons.Outlined.Close, "以后不再推荐它") { actions.dismiss(item) },
+                        )
+                    }
+                },
+            )
+        }
+        is MenuTarget.App -> {
+            val app = target.app
+            val pinned = actions.isPinned(app.packageName)
+            val banner = app.banner
+            ActionMenu(
+                eyebrow = "应用",
+                title = app.label,
+                subtitle = null,
+                onDismiss = onDismiss,
+                artwork = if (banner != null) {
+                    { Image(banner, app.label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                } else {
+                    null
+                },
+                actions = listOf(
+                    MenuAction("open", "打开", Icons.Outlined.PlayArrow) { actions.openApp(app) },
+                    MenuAction("pin", if (pinned) "取消固定" else "固定到最前面", Icons.Outlined.Star) {
+                        actions.togglePin(app.packageName)
+                        onPinChanged(app, !pinned)
+                    },
+                    MenuAction("info", "应用信息", Icons.Outlined.Info, "清除缓存、强制停止") { actions.openAppInfo(app) },
+                    MenuAction("uninstall", "卸载", Icons.Outlined.Delete, "系统会再确认一次", destructive = true) {
+                        actions.uninstall(app)
+                    },
+                ),
+            )
+        }
+    }
+}
+
+private fun previewMenu(key: String?, state: HomeState): MenuTarget? {
+    if (key == null) return null
+    if (key.startsWith("item:")) {
+        val id = key.removePrefix("item:")
+        for (row in state.rows) row.items.firstOrNull { it.id == id }?.let { return MenuTarget.Media(it, row.kind) }
+    }
+    if (key.startsWith("app:")) {
+        val pkg = key.removePrefix("app:")
+        return state.apps.firstOrNull { it.packageName == pkg }?.let { MenuTarget.App(it) }
+    }
+    return null
 }
 
 private fun previewSpotlight(key: String?, state: HomeState): Spotlight? {
@@ -342,6 +453,16 @@ private fun previewSpotlight(key: String?, state: HomeState): Spotlight? {
 }
 
 private val RowKind.isWide: Boolean get() = this == RowKind.RESUME || this == RowKind.NEXT_UP
+
+/** The ≡ button on the Fire TV remote opens the same menu as a long press. */
+private fun Modifier.menuKey(onMenu: () -> Unit): Modifier = onPreviewKeyEvent {
+    if (it.key == Key.Menu && it.type == KeyEventType.KeyUp) {
+        onMenu()
+        true
+    } else {
+        false
+    }
+}
 
 // ---- rows ---------------------------------------------------------------------------------
 
@@ -373,10 +494,11 @@ private fun MediaRowView(
     imageUrl: (EmbyItem) -> String?,
     onFocus: (EmbyItem) -> Unit,
     onClick: (EmbyItem) -> Unit,
+    onMenu: (EmbyItem) -> Unit,
 ) {
     CardRow(title = row.title, subtitle = row.subtitle) {
         itemsIndexed(row.items, key = { _, item -> item.id }) { index, item ->
-            val modifier = if (index == 0) firstItemModifier else Modifier
+            val modifier = (if (index == 0) firstItemModifier else Modifier).menuKey { onMenu(item) }
             if (row.kind.isWide) {
                 WideCard(
                     title = item.displayTitle,
@@ -385,6 +507,8 @@ private fun MediaRowView(
                     imageUrl = imageUrl(item),
                     progress = if (row.kind == RowKind.RESUME) item.progress else null,
                     onClick = { onClick(item) },
+                    onLongClick = { onMenu(item) },
+                    favorite = item.isFavorite && row.kind != RowKind.FAVORITES,
                     previewKey = "item:${item.id}",
                     onFocused = { onFocus(item) },
                     modifier = modifier,
@@ -394,6 +518,8 @@ private fun MediaRowView(
                     title = item.displayTitle,
                     imageUrl = imageUrl(item),
                     onClick = { onClick(item) },
+                    onLongClick = { onMenu(item) },
+                    favorite = item.isFavorite && row.kind != RowKind.FAVORITES,
                     previewKey = "item:${item.id}",
                     onFocused = { onFocus(item) },
                     modifier = modifier,
@@ -411,11 +537,11 @@ private fun AppsRow(
     isPinned: (String) -> Boolean,
     onFocus: (AppEntry, Boolean) -> Unit,
     onClick: (AppEntry) -> Unit,
-    onTogglePin: (AppEntry) -> Unit,
+    onMenu: (AppEntry) -> Unit,
     onSystemSettings: () -> Unit,
     onSystemSettingsFocus: () -> Unit,
 ) {
-    CardRow(title = "应用", subtitle = "按住确认键可固定到最前") {
+    CardRow(title = "应用", subtitle = "按住确认键：固定、应用信息、卸载") {
         if (!appsLoaded) {
             items(6) { ShimmerCard(CardSizes.AppWidth, CardSizes.AppHeight) }
             return@CardRow
@@ -426,18 +552,9 @@ private fun AppsRow(
                 app = app,
                 pinned = pinned,
                 onClick = { onClick(app) },
-                onLongClick = { onTogglePin(app) },
+                onLongClick = { onMenu(app) },
                 onFocused = { onFocus(app, pinned) },
-                modifier = (if (index == 0) firstItemModifier else Modifier)
-                    .onPreviewKeyEvent {
-                        // The ≡ button on the Fire TV remote pins/unpins, same as a long press.
-                        if (it.key == Key.Menu && it.type == KeyEventType.KeyUp) {
-                            onTogglePin(app)
-                            true
-                        } else {
-                            false
-                        }
-                    },
+                modifier = (if (index == 0) firstItemModifier else Modifier).menuKey { onMenu(app) },
             )
         }
         item(key = "system-settings") {
@@ -594,8 +711,8 @@ private fun SpotlightPanel(spotlight: Spotlight, logoUrl: String?, modifier: Mod
                     Headline(s.app.label)
                     Spacer(Modifier.height(10.dp))
                     Body(
-                        if (s.pinned) "已固定在最前面。按住确认键或按 ≡ 取消固定。"
-                        else "按确认键打开。按住确认键或按遥控器上的 ≡，可以把它固定到最前面。",
+                        if (s.pinned) "已固定在最前面。按住确认键或按 ≡ 可以取消固定、查看应用信息或卸载。"
+                        else "按确认键打开。按住确认键或按 ≡ 可以固定到最前面、查看应用信息或卸载。",
                     )
                 }
                 is Spotlight.Message -> {
@@ -673,6 +790,9 @@ private fun LogoOrTitle(url: String?, title: String) {
 @Composable
 private fun MetaLine(item: EmbyItem) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (item.isFavorite) {
+            Text("♥ 已收藏", style = MaterialTheme.typography.labelLarge, color = Palette.Favorite)
+        }
         item.rating?.takeIf { it > 0 }?.let {
             Text(
                 text = "★ " + String.format(Locale.US, "%.1f", it),

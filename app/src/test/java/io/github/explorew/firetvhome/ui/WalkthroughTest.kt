@@ -24,6 +24,8 @@ import io.github.explorew.firetvhome.emby.EmbyItem
 import io.github.explorew.firetvhome.emby.UserData
 import io.github.explorew.firetvhome.setup.PhoneSetupServer
 import io.github.explorew.firetvhome.update.UpdateInfo
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
@@ -63,10 +65,10 @@ class WalkthroughTest {
     fun home02Movie() = home("02_home_movie_selected", library, focus = "item:m1")
 
     @Test
-    fun home03Recommended() = home("03_home_recommended", library, focus = "item:r3", scroll = 2)
+    fun home03Recommended() = home("03_home_recommended", library, focus = "item:r3", scroll = 3)
 
     @Test
-    fun home04Apps() = home("04_home_apps_row", library, focus = "app:media", scroll = 4)
+    fun home04Apps() = home("04_home_apps_row", library, focus = "app:media", scroll = 5)
 
     @Test
     fun home05FirstRun() = home("05_first_run", HomeState(loggedIn = false, apps = apps, appsLoaded = true), focus = "action:phone")
@@ -90,6 +92,18 @@ class WalkthroughTest {
         ),
         focus = "action:retry",
     )
+
+    @Test
+    fun home14Favorites() = home("14_favorites_row", library, focus = "item:fav-r6", scroll = 2)
+
+    @Test
+    fun home15MediaMenu() = home("15_long_press_menu", library, focus = "menu:open", scroll = 3, menu = "item:r3")
+
+    @Test
+    fun home16EpisodeMenu() = home("16_long_press_episode", library, focus = "menu:open", menu = "item:e1")
+
+    @Test
+    fun home17AppMenu() = home("17_long_press_app", library, focus = "menu:open", scroll = 5, menu = "app:video")
 
     @Test
     fun home08Update() = home("08_update_available", library.copy(update = UpdateInfo(9, "v0.1.9", "", 1)), focus = "item:r3")
@@ -128,16 +142,18 @@ class WalkthroughTest {
 
     // ---- helpers --------------------------------------------------------------------------
 
-    private fun home(name: String, state: HomeState, focus: String? = null, scroll: Int = 0) = snap(name, focus, scroll) {
+    private fun home(name: String, state: HomeState, focus: String? = null, scroll: Int = 0, menu: String? = null) =
+        snap(name, focus, scroll, menu) {
         HomeScreen(state = state, actions = FakeActions, onOpenSettings = {}, onPhoneLogin = {}, onManualLogin = {})
     }
 
-    private fun snap(name: String, focus: String? = null, scroll: Int = 0, content: @Composable () -> Unit) {
+    private fun snap(name: String, focus: String? = null, scroll: Int = 0, menu: String? = null, content: @Composable () -> Unit) {
         paparazzi.snapshot(name) {
             CompositionLocalProvider(
                 LocalPreviewImages provides images,
                 LocalPreviewFocus provides focus,
                 LocalPreviewScroll provides scroll,
+                LocalPreviewMenu provides menu,
             ) {
                 FireTvHomeTheme { content() }
             }
@@ -145,7 +161,7 @@ class WalkthroughTest {
     }
 
     private object FakeActions : HomeActions {
-        private fun art(kind: String, id: String) = "art://$kind/$id".takeIf { it in images }
+        private fun art(kind: String, id: String) = "art://$kind/${id.removePrefix("fav-")}".takeIf { it in images }
         override fun posterUrl(item: EmbyItem, heightPx: Int) = art("poster", item.id)
         override fun thumbUrl(item: EmbyItem, widthPx: Int) = art("thumb", item.id) ?: art("backdrop", item.id)
         override fun backdropUrl(item: EmbyItem, widthPx: Int) = art("backdrop", item.id)
@@ -157,6 +173,13 @@ class WalkthroughTest {
         override fun togglePin(packageName: String) = Unit
         override fun retry() = Unit
         override fun installUpdate() = Unit
+        override fun setFavorite(item: EmbyItem, favorite: Boolean) = Unit
+        override fun setPlayed(item: EmbyItem, played: Boolean) = Unit
+        override fun dismiss(item: EmbyItem) = Unit
+        override fun openSeries(item: EmbyItem) = true
+        override fun openAppInfo(app: AppEntry) = true
+        override fun uninstall(app: AppEntry) = true
+        override val messages: Flow<String> = emptyFlow()
     }
 
     private object NoSettings : SettingsActions {
@@ -260,7 +283,9 @@ class WalkthroughTest {
             listOf("剧情"), listOf("爱情", "剧情"), listOf("悬疑", "惊悚"), listOf("家庭"), listOf("犯罪", "悬疑"),
             listOf("科幻", "惊悚"), listOf("公路", "剧情"), listOf("奇幻"), listOf("冒险"),
         )
-        val recommended = recTitles.mapIndexed { i, title ->
+        val recommended get() = recTitlesItems.map { if (it.id in setOf("r1", "r6", "r8")) it.withUserData { u -> u.copy(isFavorite = true) } else it }
+
+        private val recTitlesItems = recTitles.mapIndexed { i, title ->
             movie(
                 "r${i + 1}", title, 2014 + i, 7.1 + (i % 4) * 0.4, recGenres[i],
                 if (i == 2) {
@@ -271,6 +296,9 @@ class WalkthroughTest {
                 minutes = 96 + i * 7,
             )
         }
+
+        val favorites get() = listOf(recommended[5], latest[1], recommended[7], latest[5], recommended[0], latest[3])
+            .map { it.copy(id = "fav-" + it.id).withUserData { u -> u.copy(isFavorite = true) } }
 
         private val latestTitles = listOf("厨房里的人", "城市夜行", "星际旅人", "山海之间", "午夜列车", "蓝色时刻", "林中小屋", "潮汐")
         val latest = latestTitles.mapIndexed { i, title ->
@@ -286,6 +314,7 @@ class WalkthroughTest {
             rows = listOf(
                 MediaRow(RowKind.RESUME, "继续观看", resume),
                 MediaRow(RowKind.NEXT_UP, "接着看下一集", nextUp),
+                MediaRow(RowKind.FAVORITES, "我的收藏", favorites),
                 MediaRow(RowKind.RECOMMENDED, "为你推荐", recommended, subtitle = "因为你看过 《午夜列车》、《山海之间》"),
                 MediaRow(RowKind.LATEST, "最近添加", latest),
             ),

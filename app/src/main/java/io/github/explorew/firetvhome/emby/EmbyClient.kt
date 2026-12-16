@@ -119,11 +119,50 @@ class EmbyClient(
         return decode<List<EmbyItem>>(body)
     }
 
+    /** The user's Emby favourites (shared with every other Emby app). */
+    suspend fun favorites(limit: Int = 40): List<EmbyItem> = items(
+        "/emby/Users/$userId/Items",
+        listFields + mapOf(
+            "Filters" to "IsFavorite",
+            "Recursive" to "true",
+            "IncludeItemTypes" to "Movie,Series,Episode",
+            "SortBy" to "DateCreated,SortName",
+            "SortOrder" to "Descending",
+            "Limit" to "$limit",
+        ),
+    )
+
+    suspend fun setFavorite(itemId: String, favorite: Boolean) =
+        userDataCall("/emby/Users/$userId/FavoriteItems/$itemId", add = favorite)
+
+    suspend fun setPlayed(itemId: String, played: Boolean) =
+        userDataCall("/emby/Users/$userId/PlayedItems/$itemId", add = played)
+
+    /**
+     * POST adds, DELETE removes. Some reverse proxies block DELETE, so removal falls
+     * back to Emby's `POST …/Delete` alias.
+     */
+    private suspend fun userDataCall(path: String, add: Boolean) = withContext(Dispatchers.IO) {
+        val url = (base + path).toHttpUrlOrNull() ?: throw EmbyException("服务器地址格式不对")
+        val empty = ByteArray(0).toRequestBody()
+        if (add) {
+            execute(authed(Request.Builder().url(url)).post(empty).build(), isLogin = false)
+        } else {
+            try {
+                execute(authed(Request.Builder().url(url)).delete().build(), isLogin = false)
+            } catch (e: EmbyException) {
+                val alias = ("$base$path/Delete").toHttpUrlOrNull() ?: throw e
+                execute(authed(Request.Builder().url(alias)).post(empty).build(), isLogin = false)
+            }
+        }
+        Unit
+    }
+
     /**
      * "Because you watched": similar titles to the last few things the user
      * finished, interleaved, minus anything already watched. At most six requests.
      */
-    suspend fun recommendations(limit: Int = 24): Recommendations = coroutineScope {
+    suspend fun recommendations(limit: Int = 24, dismissed: Set<String> = emptySet()): Recommendations = coroutineScope {
         val recent = items(
             "/emby/Users/$userId/Items",
             mapOf(
@@ -156,9 +195,9 @@ class EmbyClient(
         val picked = Recommender.interleave(
             lists = similar,
             limit = limit,
-            exclude = seeds.toSet(),
+            exclude = seeds.toSet() + dismissed,
             id = { it.id },
-            reject = { it.userData?.played == true },
+            reject = { it.userData?.played == true || it.seriesId in dismissed },
         )
         if (picked.size >= 8) return@coroutineScope Recommendations(picked, basedOn)
         // New account or no history yet: fill with unwatched titles at random.
@@ -174,7 +213,10 @@ class EmbyClient(
                 ),
             )
         }.getOrDefault(emptyList())
-        Recommendations((picked + filler).distinctBy { it.id }.take(limit), if (picked.isEmpty()) emptyList() else basedOn)
+        Recommendations(
+            (picked + filler.filterNot { it.id in dismissed }).distinctBy { it.id }.take(limit),
+            if (picked.isEmpty()) emptyList() else basedOn,
+        )
     }
 
     // ---- images -------------------------------------------------------------------
