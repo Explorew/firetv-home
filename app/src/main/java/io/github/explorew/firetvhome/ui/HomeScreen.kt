@@ -125,7 +125,7 @@ private const val BACKDROP_WIDTH_PX = 1280
 private const val BACKDROP_HEIGHT_PX = 720
 private const val LOGO_HEIGHT_PX = 180
 
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     state: HomeState,
@@ -508,7 +508,7 @@ private fun Modifier.menuKey(onMenu: () -> Unit): Modifier = onPreviewKeyEvent {
 
 // ---- rows ---------------------------------------------------------------------------------
 
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun CardRow(
     title: String,
