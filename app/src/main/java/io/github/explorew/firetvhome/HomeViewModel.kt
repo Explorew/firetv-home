@@ -13,6 +13,7 @@ import io.github.explorew.firetvhome.data.Prefs
 import io.github.explorew.firetvhome.emby.EmbyClient
 import io.github.explorew.firetvhome.emby.EmbyException
 import io.github.explorew.firetvhome.emby.EmbyItem
+import io.github.explorew.firetvhome.emby.Recommendations
 import io.github.explorew.firetvhome.update.InstallResult
 import io.github.explorew.firetvhome.update.UpdateInfo
 import io.github.explorew.firetvhome.update.Updater
@@ -35,7 +36,12 @@ enum class RowKind { RESUME, NEXT_UP, RECOMMENDED, LATEST }
 
 @Immutable
 @Serializable
-data class MediaRow(val kind: RowKind, val title: String, val items: List<EmbyItem>)
+data class MediaRow(
+    val kind: RowKind,
+    val title: String,
+    val items: List<EmbyItem>,
+    val subtitle: String? = null,
+)
 
 @Immutable
 data class HomeState(
@@ -134,14 +140,23 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
             val resumeItems = resume.await()
             val resumeIds = resumeItems.getOrNull().orEmpty().map { it.id }.toSet()
+            val rec = recommended.await()
+            val becauseOf = rec.getOrNull()?.basedOn.orEmpty()
             val results = listOf(
                 Triple(RowKind.RESUME, "继续观看", resumeItems),
                 Triple(RowKind.NEXT_UP, "接着看下一集", nextUp.await().map { list -> list.filter { it.id !in resumeIds } }),
-                Triple(RowKind.RECOMMENDED, "为你推荐", recommended.await()),
+                Triple(RowKind.RECOMMENDED, "为你推荐", rec.map { it.items }),
                 Triple(RowKind.LATEST, "最近添加", latest.await()),
             )
             val rows = results.mapNotNull { (kind, title, result) ->
-                result.getOrNull()?.distinctBy { it.id }?.takeIf { it.isNotEmpty() }?.let { MediaRow(kind, title, it) }
+                result.getOrNull()?.distinctBy { it.id }?.takeIf { it.isNotEmpty() }?.let { items ->
+                    val subtitle = if (kind == RowKind.RECOMMENDED && becauseOf.isNotEmpty()) {
+                        "因为你看过 " + becauseOf.joinToString("、") { "《$it》" }
+                    } else {
+                        null
+                    }
+                    MediaRow(kind, title, items, subtitle)
+                }
             }
             val firstError = results.firstNotNullOfOrNull { it.third.exceptionOrNull()?.message }
             val allFailed = results.all { it.third.isFailure }
@@ -158,11 +173,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun cachedRecommendations(force: Boolean): List<EmbyItem> {
+    private suspend fun cachedRecommendations(force: Boolean): Recommendations {
         val age = System.currentTimeMillis() - prefs.recommendationsTime
         val cached = prefs.recommendationsJson
         if (!force && cached != null && age in 0 until RECOMMENDATIONS_TTL_MS) {
-            runCatching { return EmbyClient.json.decodeFromString<List<EmbyItem>>(cached) }
+            runCatching { return EmbyClient.json.decodeFromString<Recommendations>(cached) }
         }
         val fresh = emby.recommendations()
         prefs.recommendationsJson = EmbyClient.json.encodeToString(fresh)

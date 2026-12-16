@@ -16,6 +16,7 @@ interface HomeActions {
     fun posterUrl(item: EmbyItem, heightPx: Int): String?
     fun thumbUrl(item: EmbyItem, widthPx: Int): String?
     fun backdropUrl(item: EmbyItem, widthPx: Int): String?
+    fun logoUrl(item: EmbyItem, heightPx: Int): String?
     fun openItem(item: EmbyItem): Boolean
     fun openApp(app: AppEntry): Boolean
     fun openSystemSettings(): Boolean
@@ -31,6 +32,7 @@ class ViewModelHomeActions(private val vm: HomeViewModel, private val context: C
     override fun posterUrl(item: EmbyItem, heightPx: Int) = vm.emby.posterUrl(item, heightPx)
     override fun thumbUrl(item: EmbyItem, widthPx: Int) = vm.emby.thumbUrl(item, widthPx)
     override fun backdropUrl(item: EmbyItem, widthPx: Int) = vm.emby.backdropUrl(item, widthPx)
+    override fun logoUrl(item: EmbyItem, heightPx: Int) = vm.emby.logoUrl(item, heightPx)
     override fun openItem(item: EmbyItem) = EmbyLauncher.open(context, item, prefs)
     override fun openApp(app: AppEntry) = AppsRepository.launch(context, app.packageName)
     override fun openSystemSettings() = AppsRepository.openSystemSettings(context)

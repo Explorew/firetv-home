@@ -50,6 +50,8 @@ data class EmbyItem(
     @SerialName("BackdropImageTags") val backdropImageTags: List<String> = emptyList(),
     @SerialName("ParentBackdropItemId") val parentBackdropItemId: String? = null,
     @SerialName("ParentBackdropImageTags") val parentBackdropImageTags: List<String> = emptyList(),
+    @SerialName("ParentLogoItemId") val parentLogoItemId: String? = null,
+    @SerialName("ParentLogoImageTag") val parentLogoImageTag: String? = null,
     @SerialName("UserData") val userData: UserData? = null,
 ) {
     val isEpisode: Boolean get() = type == "Episode"
@@ -74,6 +76,21 @@ data class EmbyItem(
     val progress: Float?
         get() = userData?.playedPercentage?.takeIf { it in 1.0..99.0 }?.let { (it / 100.0).toFloat() }
 
+    /** Minutes left for something already started, e.g. 23. */
+    val remainingMinutes: Int?
+        get() {
+            val total = runtimeMinutes ?: return null
+            val done = userData?.playedPercentage ?: return null
+            return (total * (1 - done / 100.0)).toInt().takeIf { it > 0 }
+        }
+
     val runtimeMinutes: Int?
         get() = runTimeTicks?.let { (it / 600_000_000L).toInt() }?.takeIf { it > 0 }
 }
+
+/** Recommendations plus the titles they were based on ("because you watched …"). */
+@Serializable
+data class Recommendations(
+    val items: List<EmbyItem> = emptyList(),
+    val basedOn: List<String> = emptyList(),
+)

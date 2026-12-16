@@ -53,6 +53,7 @@ jobs:
           set -e
           out=$(mktemp -d)
           cp app/src/test/snapshots/images/*.png "$out"/
+          cp app/build/phone-preview/*.html "$out"/ 2>/dev/null || true
           cd "$out"
           git init -q -b screenshots
           git config user.name "github-actions"

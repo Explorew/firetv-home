@@ -2,9 +2,15 @@ package io.github.explorew.firetvhome.ui
 
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +28,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,12 +45,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -49,17 +62,20 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
+import coil.compose.rememberAsyncImagePainter
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
@@ -78,12 +94,13 @@ import java.util.Locale
 private sealed interface Spotlight {
     data class Media(val item: EmbyItem) : Spotlight
     data class App(val app: AppEntry, val pinned: Boolean) : Spotlight
-    data class Message(val title: String, val body: String?) : Spotlight
+    data class Message(val title: String, val body: String?, val eyebrow: String? = null) : Spotlight
 }
 
-private val ScreenPadding = 48.dp
+private val ScreenPadding = 52.dp
 private const val BACKDROP_WIDTH_PX = 1280
 private const val BACKDROP_HEIGHT_PX = 720
+private const val LOGO_HEIGHT_PX = 180
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -102,18 +119,20 @@ fun HomeScreen(
     // A launcher never closes on Back.
     SafeBackHandler(enabled = true) { }
 
-    var focused by remember { mutableStateOf<Spotlight?>(null) }
+    val previewFocus = LocalPreviewFocus.current
+    var focused by remember { mutableStateOf(previewSpotlight(previewFocus, state)) }
     var userMoved by remember { mutableStateOf(false) }
     val firstFocus = remember { FocusRequester() }
 
     val fallbackSpotlight: Spotlight = when {
         !state.loggedIn -> Spotlight.Message(
-            "欢迎使用 FireTV Home",
-            "连接 Emby 后，这里会显示继续观看、下一集和为你推荐的片子。用手机扫码登录最省事。",
+            title = "欢迎使用 FireTV Home",
+            body = "连接你的 Emby 之后，这里会出现继续观看、下一集和为你挑的片子。用手机扫码登录，一分钟搞定。",
+            eyebrow = "第一次使用",
         )
         state.rows.firstOrNull()?.items?.firstOrNull() != null -> Spotlight.Media(state.rows.first().items.first())
-        state.loadingRows -> Spotlight.Message("正在载入你的片库…", state.serverLabel)
-        state.rowsError != null -> Spotlight.Message("Emby 暂时连不上", state.rowsError)
+        state.loadingRows -> Spotlight.Message("正在载入你的片库", state.serverLabel, eyebrow = "Emby")
+        state.rowsError != null -> Spotlight.Message("Emby 暂时连不上", state.rowsError, eyebrow = "连接问题")
         else -> Spotlight.Message("片库里还没有内容", "在 Emby 里看点什么，这里就会出现推荐。")
     }
     // Debounced so fast scrolling doesn't thrash text and artwork.
@@ -121,12 +140,19 @@ fun HomeScreen(
         delay(110)
         value = focused ?: fallbackSpotlight
     }
-    val backdropUrl by produceState<String?>(initialValue = null, spotlight, state.showBackdrops) {
-        val url = (spotlight as? Spotlight.Media)?.item?.takeIf { state.showBackdrops }
-            ?.let { actions.backdropUrl(it, BACKDROP_WIDTH_PX) }
+    val spotlightItem = (spotlight as? Spotlight.Media)?.item
+    val backdropUrl by produceState(
+        initialValue = spotlightItem?.takeIf { state.showBackdrops }?.let { actions.backdropUrl(it, BACKDROP_WIDTH_PX) },
+        spotlightItem,
+        state.showBackdrops,
+    ) {
+        val url = spotlightItem?.takeIf { state.showBackdrops }?.let { actions.backdropUrl(it, BACKDROP_WIDTH_PX) }
         delay(if (url == null) 0 else 220)
         value = url
     }
+    val ambient = rememberAmbientColor(
+        backdropUrl ?: spotlightItem?.let { actions.posterUrl(it, posterPx) },
+    )
 
     val openItem: (EmbyItem) -> Unit = remember(actions) {
         { item ->
@@ -137,7 +163,7 @@ fun HomeScreen(
     }
 
     LaunchedEffect(state.updateMessage) {
-        state.updateMessage?.let { focused = Spotlight.Message("安装更新", it) }
+        state.updateMessage?.let { focused = Spotlight.Message("安装更新", it, eyebrow = "更新") }
     }
 
     // Which row holds the first focus target; focus moves there whenever it changes,
@@ -158,29 +184,31 @@ fun HomeScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Palette.Background)
             .onPreviewKeyEvent {
                 if (it.type == KeyEventType.KeyDown) userMoved = true
                 false
             },
     ) {
+        AmbientBackground(ambient, Modifier.fillMaxSize())
         Backdrop(url = backdropUrl, modifier = Modifier.fillMaxSize())
 
         Column(Modifier.fillMaxSize()) {
             TopBar(state, actions, onOpenSettings)
             SpotlightPanel(
                 spotlight = spotlight,
+                logoUrl = spotlightItem?.let { actions.logoUrl(it, LOGO_HEIGHT_PX) },
                 modifier = Modifier
                     .padding(horizontal = ScreenPadding)
-                    .height(164.dp)
-                    .fillMaxWidth(0.58f),
+                    .height(176.dp)
+                    .fillMaxWidth(0.56f),
             )
             LazyColumn(
+                state = rememberLazyListState(initialFirstVisibleItemIndex = LocalPreviewScroll.current),
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(top = 6.dp, bottom = 140.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 if (!state.loggedIn) {
                     item(key = "start") {
@@ -189,48 +217,62 @@ fun HomeScreen(
                                 ActionCard(
                                     title = "手机扫码登录 Emby",
                                     subtitle = "在手机上填服务器和账号，不用遥控器打字",
+                                    glyph = "⌁",
                                     onClick = onPhoneLogin,
                                     accent = true,
-                                    modifier = Modifier
-                                        .focusRequester(firstFocus)
-                                        .spotlightOnFocus { focused = fallbackSpotlight },
+                                    previewKey = "action:phone",
+                                    onFocused = { focused = fallbackSpotlight },
+                                    modifier = Modifier.focusRequester(firstFocus),
                                 )
                             }
                             item {
                                 ActionCard(
                                     title = "用遥控器输入",
                                     subtitle = "手机不在身边时用",
+                                    glyph = "⌨",
                                     onClick = onManualLogin,
-                                    modifier = Modifier.spotlightOnFocus { focused = fallbackSpotlight },
+                                    previewKey = "action:manual",
+                                    onFocused = { focused = fallbackSpotlight },
                                 )
                             }
                         }
                     }
                 } else if (state.rows.isEmpty()) {
                     item(key = "status") {
-                        CardRow(title = "Emby") {
-                            if (state.rowsError != null && !state.loadingRows) {
+                        if (state.rowsError != null && !state.loadingRows) {
+                            CardRow(title = "Emby") {
                                 item {
                                     ActionCard(
                                         title = "重新加载",
                                         subtitle = state.rowsError,
+                                        glyph = "↻",
                                         onClick = { actions.retry() },
                                         accent = true,
-                                        modifier = Modifier
-                                            .focusRequester(firstFocus)
-                                            .spotlightOnFocus { focused = fallbackSpotlight },
+                                        previewKey = "action:retry",
+                                        onFocused = { focused = fallbackSpotlight },
+                                        modifier = Modifier.focusRequester(firstFocus),
                                     )
                                 }
                                 item {
                                     ActionCard(
                                         title = "检查登录设置",
                                         subtitle = state.serverLabel,
+                                        glyph = "⚙",
                                         onClick = onOpenSettings,
-                                        modifier = Modifier.spotlightOnFocus { focused = fallbackSpotlight },
+                                        previewKey = "action:settings",
+                                        onFocused = { focused = fallbackSpotlight },
                                     )
                                 }
-                            } else {
-                                items(6) { PlaceholderCard() }
+                            }
+                        } else {
+                            Column {
+                                CardRow(title = "继续观看") {
+                                    items(4) { ShimmerCard(CardSizes.WideWidth, CardSizes.WideHeight) }
+                                }
+                                Spacer(Modifier.height(18.dp))
+                                CardRow(title = "为你推荐") {
+                                    items(8) { ShimmerCard(CardSizes.PosterWidth, CardSizes.PosterHeight) }
+                                }
                             }
                         }
                     }
@@ -242,8 +284,7 @@ fun HomeScreen(
                             row = row,
                             firstItemModifier = if (rowIndex == 0) Modifier.focusRequester(firstFocus) else Modifier,
                             imageUrl = { item ->
-                                if (row.kind.isWide) actions.thumbUrl(item, widePx)
-                                else actions.posterUrl(item, posterPx)
+                                if (row.kind.isWide) actions.thumbUrl(item, widePx) else actions.posterUrl(item, posterPx)
                             },
                             onFocus = { focused = Spotlight.Media(it) },
                             onClick = openItem,
@@ -275,7 +316,7 @@ fun HomeScreen(
                         },
                         onSystemSettings = { actions.openSystemSettings() },
                         onSystemSettingsFocus = {
-                            focused = Spotlight.Message("Fire TV 系统设置", "网络、显示与声音、开发者选项等都在这里。")
+                            focused = Spotlight.Message("系统设置", "网络、显示与声音、开发者选项……都在 Fire TV 自带的设置里。", eyebrow = "Fire TV")
                         },
                     )
                 }
@@ -284,10 +325,20 @@ fun HomeScreen(
     }
 }
 
-private val RowKind.isWide: Boolean get() = this == RowKind.RESUME || this == RowKind.NEXT_UP
+private fun previewSpotlight(key: String?, state: HomeState): Spotlight? {
+    if (key == null) return null
+    if (key.startsWith("item:")) {
+        val id = key.removePrefix("item:")
+        return state.rows.flatMap { it.items }.firstOrNull { it.id == id }?.let { Spotlight.Media(it) }
+    }
+    if (key.startsWith("app:")) {
+        val pkg = key.removePrefix("app:")
+        return state.apps.firstOrNull { it.packageName == pkg }?.let { Spotlight.App(it, false) }
+    }
+    return null
+}
 
-private fun Modifier.spotlightOnFocus(onFocused: () -> Unit): Modifier =
-    onFocusChanged { if (it.hasFocus) onFocused() }
+private val RowKind.isWide: Boolean get() = this == RowKind.RESUME || this == RowKind.NEXT_UP
 
 // ---- rows ---------------------------------------------------------------------------------
 
@@ -295,16 +346,18 @@ private fun Modifier.spotlightOnFocus(onFocused: () -> Unit): Modifier =
 @Composable
 private fun CardRow(
     title: String,
+    subtitle: String? = null,
     content: LazyListScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
-        SectionTitle(title, Modifier.padding(start = ScreenPadding, bottom = 10.dp))
+        RowHeader(title, subtitle, Modifier.padding(start = ScreenPadding, end = ScreenPadding, bottom = 8.dp))
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRestorer(),
-            contentPadding = PaddingValues(horizontal = ScreenPadding, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            // Vertical padding leaves room for the focused card's lift and shadow.
+            contentPadding = PaddingValues(horizontal = ScreenPadding, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
             content = content,
         )
     }
@@ -318,20 +371,31 @@ private fun MediaRowView(
     onFocus: (EmbyItem) -> Unit,
     onClick: (EmbyItem) -> Unit,
 ) {
-    CardRow(title = row.title) {
+    CardRow(title = row.title, subtitle = row.subtitle) {
         itemsIndexed(row.items, key = { _, item -> item.id }) { index, item ->
-            val wide = row.kind.isWide
-            MediaCard(
-                title = item.displayTitle,
-                imageUrl = imageUrl(item),
-                width = if (wide) CardSizes.WideWidth else CardSizes.PosterWidth,
-                height = if (wide) CardSizes.WideHeight else CardSizes.PosterHeight,
-                badge = if (wide) item.episodeLabel else null,
-                progress = if (row.kind == RowKind.RESUME) item.progress else null,
-                onClick = { onClick(item) },
-                modifier = (if (index == 0) firstItemModifier else Modifier)
-                    .spotlightOnFocus { onFocus(item) },
-            )
+            val modifier = if (index == 0) firstItemModifier else Modifier
+            if (row.kind.isWide) {
+                WideCard(
+                    title = item.displayTitle,
+                    subtitle = item.episodeLabel ?: item.year?.toString(),
+                    trailing = if (row.kind == RowKind.RESUME) item.remainingMinutes?.let { "剩 $it 分钟" } else null,
+                    imageUrl = imageUrl(item),
+                    progress = if (row.kind == RowKind.RESUME) item.progress else null,
+                    onClick = { onClick(item) },
+                    previewKey = "item:${item.id}",
+                    onFocused = { onFocus(item) },
+                    modifier = modifier,
+                )
+            } else {
+                PosterCard(
+                    title = item.displayTitle,
+                    imageUrl = imageUrl(item),
+                    onClick = { onClick(item) },
+                    previewKey = "item:${item.id}",
+                    onFocused = { onFocus(item) },
+                    modifier = modifier,
+                )
+            }
         }
     }
 }
@@ -348,9 +412,9 @@ private fun AppsRow(
     onSystemSettings: () -> Unit,
     onSystemSettingsFocus: () -> Unit,
 ) {
-    CardRow(title = "应用") {
+    CardRow(title = "应用", subtitle = "按住确认键可固定到最前") {
         if (!appsLoaded) {
-            items(5) { PlaceholderCard(CardSizes.AppWidth, CardSizes.AppHeight) }
+            items(6) { ShimmerCard(CardSizes.AppWidth, CardSizes.AppHeight) }
             return@CardRow
         }
         itemsIndexed(apps, key = { _, app -> app.packageName }) { index, app ->
@@ -360,8 +424,8 @@ private fun AppsRow(
                 pinned = pinned,
                 onClick = { onClick(app) },
                 onLongClick = { onTogglePin(app) },
+                onFocused = { onFocus(app, pinned) },
                 modifier = (if (index == 0) firstItemModifier else Modifier)
-                    .spotlightOnFocus { onFocus(app, pinned) }
                     .onPreviewKeyEvent {
                         // The ≡ button on the Fire TV remote pins/unpins, same as a long press.
                         if (it.key == Key.Menu && it.type == KeyEventType.KeyUp) {
@@ -377,24 +441,16 @@ private fun AppsRow(
             ActionCard(
                 title = "系统设置",
                 subtitle = null,
+                glyph = "⚙",
                 onClick = onSystemSettings,
                 width = CardSizes.AppWidth,
                 height = CardSizes.AppHeight,
-                modifier = (if (apps.isEmpty()) firstItemModifier else Modifier)
-                    .spotlightOnFocus(onSystemSettingsFocus),
+                previewKey = "action:system",
+                onFocused = onSystemSettingsFocus,
+                modifier = if (apps.isEmpty()) firstItemModifier else Modifier,
             )
         }
     }
-}
-
-@Composable
-private fun PlaceholderCard(width: Dp = CardSizes.PosterWidth, height: Dp = CardSizes.PosterHeight) {
-    Box(
-        Modifier
-            .size(width, height)
-            .clip(RoundedCornerShape(CardSizes.Corner))
-            .background(Palette.Surface),
-    )
 }
 
 // ---- top area -----------------------------------------------------------------------------
@@ -404,29 +460,54 @@ private fun TopBar(state: HomeState, actions: HomeActions, onOpenSettings: () ->
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = ScreenPadding, end = ScreenPadding, top = 22.dp, bottom = 4.dp)
-            .height(44.dp),
+            .padding(start = ScreenPadding, end = ScreenPadding, top = 24.dp, bottom = 2.dp)
+            .height(48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val name = state.userName
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(Palette.Accent, Color(0xFF6A7CFF)))),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = name?.take(1)?.uppercase() ?: "⌂",
+                style = MaterialTheme.typography.labelLarge,
+                color = Palette.AccentDark,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
         Text(
-            text = state.userName?.let { "你好，$it" } ?: "FireTV Home",
+            text = name?.let { "${greeting()}，$it" } ?: "FireTV Home",
             style = MaterialTheme.typography.titleSmall,
-            color = Palette.TextMuted,
+            color = Palette.Text.copy(alpha = 0.86f),
         )
         Spacer(Modifier.weight(1f))
         val update = state.update
         if (update != null) {
             val progress = state.updateProgress
             PillButton(
-                text = if (progress != null) "正在下载 ${(progress * 100).toInt()}%" else "新版本 ${update.versionName}",
+                text = if (progress != null) "下载中 ${(progress * 100).toInt()}%" else "● 新版本 ${update.versionName}",
                 highlighted = true,
                 onClick = { actions.installUpdate() },
             )
             Spacer(Modifier.width(12.dp))
         }
-        PillButton(text = "设置", onClick = onOpenSettings)
-        Spacer(Modifier.width(20.dp))
+        IconPill(onClick = onOpenSettings)
+        Spacer(Modifier.width(22.dp))
         Clock()
+    }
+}
+
+private fun greeting(): String {
+    val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+    return when (hour) {
+        in 5..10 -> "早上好"
+        in 11..13 -> "中午好"
+        in 14..17 -> "下午好"
+        else -> "晚上好"
     }
 }
 
@@ -438,7 +519,7 @@ fun PillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
         scale = ButtonDefaults.scale(focusedScale = 1.06f),
         colors = ButtonDefaults.colors(
-            containerColor = if (highlighted) Color(0xFF17324A) else Color(0x26FFFFFF),
+            containerColor = if (highlighted) Color(0xFF173350) else Color(0x1FFFFFFF),
             contentColor = if (highlighted) Palette.Accent else Palette.Text,
             focusedContainerColor = Palette.Text,
             focusedContentColor = Palette.Background,
@@ -449,11 +530,32 @@ fun PillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
 }
 
 @Composable
+private fun IconPill(onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.size(38.dp),
+        contentPadding = PaddingValues(0.dp),
+        shape = ButtonDefaults.shape(shape = CircleShape),
+        scale = ButtonDefaults.scale(focusedScale = 1.1f),
+        colors = ButtonDefaults.colors(
+            containerColor = Color(0x1FFFFFFF),
+            contentColor = Palette.Text,
+            focusedContainerColor = Palette.Text,
+            focusedContentColor = Palette.Background,
+        ),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.Settings, contentDescription = "设置", modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
 private fun Clock() {
     val lifecycleOwner = LocalLifecycleOwner.current
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(lifecycleOwner) {
-        // Ticks only while the screen is visible.
+        // Ticks only while the screen is visible, once per minute on the minute.
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 now = System.currentTimeMillis()
@@ -461,29 +563,40 @@ private fun Clock() {
             }
         }
     }
-    val format = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
-    Text(
-        text = format.format(Date(now)),
-        style = MaterialTheme.typography.headlineSmall,
-        color = Palette.Text,
-    )
+    val time = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val date = remember { SimpleDateFormat("M月d日 EEE", Locale.CHINA) }
+    Column(horizontalAlignment = Alignment.End) {
+        Text(
+            text = time.format(Date(now)),
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Medium, fontSize = 26.sp),
+            color = Palette.Text,
+        )
+        Text(text = date.format(Date(now)), style = MaterialTheme.typography.labelSmall, color = Palette.TextMuted)
+    }
 }
 
 @Composable
-private fun SpotlightPanel(spotlight: Spotlight, modifier: Modifier = Modifier) {
-    Crossfade(targetState = spotlight, animationSpec = tween(180), label = "spotlight", modifier = modifier) { s ->
+private fun SpotlightPanel(spotlight: Spotlight, logoUrl: String?, modifier: Modifier = Modifier) {
+    AnimatedContent(
+        targetState = spotlight to logoUrl,
+        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+        label = "spotlight",
+        modifier = modifier,
+    ) { (s, logo) ->
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
             when (s) {
-                is Spotlight.Media -> MediaDetails(s.item)
+                is Spotlight.Media -> MediaDetails(s.item, logo)
                 is Spotlight.App -> {
+                    Eyebrow("应用")
                     Headline(s.app.label)
                     Spacer(Modifier.height(10.dp))
                     Body(
                         if (s.pinned) "已固定在最前面。按住确认键或按 ≡ 取消固定。"
-                        else "按住确认键或按遥控器上的 ≡，可以把它固定到最前面。",
+                        else "按确认键打开。按住确认键或按遥控器上的 ≡，可以把它固定到最前面。",
                     )
                 }
                 is Spotlight.Message -> {
+                    s.eyebrow?.let { Eyebrow(it) }
                     Headline(s.title)
                     if (s.body != null) {
                         Spacer(Modifier.height(10.dp))
@@ -496,38 +609,117 @@ private fun SpotlightPanel(spotlight: Spotlight, modifier: Modifier = Modifier) 
 }
 
 @Composable
-private fun MediaDetails(item: EmbyItem) {
-    Headline(item.displayTitle)
-    val meta = buildList {
-        item.episodeLabel?.let(::add)
-        if (!item.isEpisode) item.year?.let { add(it.toString()) }
-        item.rating?.takeIf { it > 0 }?.let { add("★ " + String.format(Locale.US, "%.1f", it)) }
-        item.runtimeMinutes?.let { add(formatRuntime(it)) }
-        item.officialRating?.takeIf { it.isNotBlank() }?.let(::add)
-        if (item.genres.isNotEmpty()) add(item.genres.take(3).joinToString(" / "))
-    }
-    if (meta.isNotEmpty()) {
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = meta.joinToString("   ·   "),
-            style = MaterialTheme.typography.labelLarge,
-            color = Palette.Accent,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
+private fun MediaDetails(item: EmbyItem, logoUrl: String?) {
+    Eyebrow(
+        when {
+            item.isEpisode -> "剧集"
+            item.type == "Series" -> "剧集"
+            item.type == "Movie" -> "电影"
+            else -> "Emby"
+        },
+    )
+    LogoOrTitle(logoUrl, item.displayTitle)
+    Spacer(Modifier.height(10.dp))
+    MetaLine(item)
     val overview = item.overview?.trim()
     if (!overview.isNullOrEmpty()) {
         Spacer(Modifier.height(10.dp))
-        Body(overview)
+        Body(overview, maxLines = 2)
     }
+}
+
+/** The title's logo artwork when the server has one; plain text otherwise (or while loading). */
+@Composable
+private fun LogoOrTitle(url: String?, title: String) {
+    if (url == null) {
+        Headline(title)
+        return
+    }
+    val preview = LocalPreviewImages.current?.get(url)
+    if (preview != null) {
+        Image(
+            bitmap = preview,
+            contentDescription = title,
+            contentScale = ContentScale.Fit,
+            alignment = Alignment.CenterStart,
+            modifier = Modifier
+                .height(64.dp)
+                .width(340.dp),
+        )
+        return
+    }
+    val context = LocalContext.current
+    val painter = rememberAsyncImagePainter(
+        remember(url) { ImageRequest.Builder(context).data(url).size(680, LOGO_HEIGHT_PX).build() },
+    )
+    if (painter.state is AsyncImagePainter.State.Success) {
+        Image(
+            painter = painter,
+            contentDescription = title,
+            contentScale = ContentScale.Fit,
+            alignment = Alignment.CenterStart,
+            modifier = Modifier
+                .height(64.dp)
+                .width(340.dp),
+        )
+    } else {
+        Headline(title)
+    }
+}
+
+@Composable
+private fun MetaLine(item: EmbyItem) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        item.rating?.takeIf { it > 0 }?.let {
+            Text(
+                text = "★ " + String.format(Locale.US, "%.1f", it),
+                style = MaterialTheme.typography.labelLarge,
+                color = Color(0xFFFFD27A),
+            )
+        }
+        val parts = buildList {
+            item.episodeLabel?.let(::add)
+            if (!item.isEpisode) item.year?.let { add(it.toString()) }
+            item.runtimeMinutes?.let { add(formatRuntime(it)) }
+            if (item.genres.isNotEmpty()) add(item.genres.take(3).joinToString(" / "))
+        }
+        if (parts.isNotEmpty()) {
+            Text(
+                text = parts.joinToString("  ·  "),
+                style = MaterialTheme.typography.labelLarge,
+                color = Palette.Text.copy(alpha = 0.86f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        item.officialRating?.takeIf { it.isNotBlank() }?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.labelSmall,
+                color = Palette.TextMuted,
+                modifier = Modifier
+                    .border(1.dp, Palette.TextMuted.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun Eyebrow(text: String) {
+    Text(
+        text = text.uppercase(),
+        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp),
+        color = Palette.Accent,
+        modifier = Modifier.padding(bottom = 6.dp),
+    )
 }
 
 @Composable
 private fun Headline(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.displaySmall,
+        style = MaterialTheme.typography.displaySmall.copy(fontSize = 38.sp, lineHeight = 46.sp),
         color = Palette.Text,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -535,12 +727,12 @@ private fun Headline(text: String) {
 }
 
 @Composable
-private fun Body(text: String) {
+private fun Body(text: String, maxLines: Int = 3) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodyLarge,
-        color = Palette.TextMuted,
-        maxLines = 3,
+        color = Palette.Text.copy(alpha = 0.72f),
+        maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
     )
 }
@@ -551,16 +743,22 @@ private fun formatRuntime(minutes: Int): String =
 // ---- backdrop -----------------------------------------------------------------------------
 
 /**
- * Full-bleed artwork behind the top of the screen. The next image is fetched off-screen and
- * only swapped in once it is in memory, so the crossfade never shows a blank frame.
+ * Full-bleed artwork behind the top of the screen. It is alpha-masked (not painted over)
+ * so it melts into the ambient background, and the next image is fetched off-screen and
+ * swapped in only once it is in memory, so the crossfade never shows a blank frame.
  */
 @Composable
 private fun Backdrop(url: String?, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    var displayed by remember { mutableStateOf<String?>(null) }
+    val previews = LocalPreviewImages.current
+    var displayed by remember { mutableStateOf(url?.takeIf { previews?.containsKey(it) == true }) }
     LaunchedEffect(url) {
         if (url == null) {
             displayed = null
+            return@LaunchedEffect
+        }
+        if (previews?.containsKey(url) == true) {
+            displayed = url
             return@LaunchedEffect
         }
         val result = context.imageLoader.execute(backdropRequest(context, url))
@@ -569,44 +767,36 @@ private fun Backdrop(url: String?, modifier: Modifier = Modifier) {
     Box(modifier) {
         Crossfade(
             targetState = displayed,
-            animationSpec = tween(450),
+            animationSpec = tween(500),
             label = "backdrop",
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .fillMaxWidth(0.78f)
-                .fillMaxHeight(0.74f),
+                .fillMaxWidth(0.74f)
+                .fillMaxHeight(0.80f)
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        Brush.horizontalGradient(0f to Color.Transparent, 0.45f to Color.Black, 1f to Color.Black),
+                        blendMode = BlendMode.DstIn,
+                    )
+                    drawRect(
+                        Brush.verticalGradient(0f to Color.Black, 0.55f to Color.Black.copy(alpha = 0.75f), 1f to Color.Transparent),
+                        blendMode = BlendMode.DstIn,
+                    )
+                },
         ) { current ->
             if (current != null) {
-                Box(Modifier.fillMaxSize()) {
-                    AsyncImage(
+                val preview = previews?.get(current)
+                if (preview != null) {
+                    Image(preview, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+                } else {
+                    coil.compose.AsyncImage(
                         model = backdropRequest(context, current),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.TopCenter,
                         modifier = Modifier.fillMaxSize(),
-                    )
-                    // Fade into the background on the left (behind the text) and at the bottom (behind rows).
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    0f to Palette.Background,
-                                    0.38f to Palette.Background.copy(alpha = 0.72f),
-                                    1f to Color.Transparent,
-                                ),
-                            ),
-                    )
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    0.55f to Palette.Background.copy(alpha = 0.35f),
-                                    1f to Palette.Background,
-                                ),
-                            ),
                     )
                 }
             }

@@ -1,0 +1,302 @@
+package io.github.explorew.firetvhome.ui
+
+import android.graphics.BitmapFactory
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import app.cash.paparazzi.DeviceConfig
+import app.cash.paparazzi.Paparazzi
+import com.android.resources.Density
+import com.android.resources.Keyboard
+import com.android.resources.Navigation
+import com.android.resources.ScreenOrientation
+import com.android.resources.ScreenRatio
+import com.android.resources.ScreenSize
+import com.android.resources.TouchScreen
+import com.android.resources.UiMode
+import io.github.explorew.firetvhome.HomeState
+import io.github.explorew.firetvhome.MediaRow
+import io.github.explorew.firetvhome.RowKind
+import io.github.explorew.firetvhome.data.AppEntry
+import io.github.explorew.firetvhome.emby.EmbyClientApp
+import io.github.explorew.firetvhome.emby.EmbyItem
+import io.github.explorew.firetvhome.emby.UserData
+import io.github.explorew.firetvhome.setup.PhoneSetupServer
+import io.github.explorew.firetvhome.update.UpdateInfo
+import org.junit.Rule
+import org.junit.Test
+import java.io.File
+
+/**
+ * Renders every screen and state at Fire TV's 1080p/xhdpi configuration with original
+ * sample artwork. CI publishes the images to the `screenshots` branch for design review.
+ */
+class WalkthroughTest {
+    @get:Rule
+    val paparazzi = Paparazzi(
+        deviceConfig = DeviceConfig(
+            screenHeight = 1080,
+            screenWidth = 1920,
+            xdpi = 320,
+            ydpi = 320,
+            orientation = ScreenOrientation.LANDSCAPE,
+            uiMode = UiMode.TELEVISION,
+            density = Density.XHIGH,
+            ratio = ScreenRatio.LONG,
+            size = ScreenSize.XLARGE,
+            keyboard = Keyboard.NOKEY,
+            touchScreen = TouchScreen.NOTOUCH,
+            navigation = Navigation.DPAD,
+            softButtons = false,
+        ),
+        theme = "android:Theme.Material.NoActionBar",
+        maxPercentDifference = 1.0,
+    )
+
+    // ---- home ---------------------------------------------------------------------------
+
+    @Test
+    fun home01ContinueWatching() = home("01_home_continue_watching", library, focus = "item:e1")
+
+    @Test
+    fun home02Movie() = home("02_home_movie_selected", library, focus = "item:m1")
+
+    @Test
+    fun home03Recommended() = home("03_home_recommended", library, focus = "item:r3", scroll = 2)
+
+    @Test
+    fun home04Apps() = home("04_home_apps_row", library, focus = "app:media", scroll = 4)
+
+    @Test
+    fun home05FirstRun() = home("05_first_run", HomeState(loggedIn = false, apps = apps, appsLoaded = true), focus = "action:phone")
+
+    @Test
+    fun home06Loading() = home(
+        "06_loading",
+        HomeState(loggedIn = true, userName = "小王", serverLabel = "emby.example.com", loadingRows = true, apps = apps, appsLoaded = true),
+    )
+
+    @Test
+    fun home07Error() = home(
+        "07_server_unreachable",
+        HomeState(
+            loggedIn = true,
+            userName = "小王",
+            serverLabel = "emby.example.com",
+            rowsError = "服务器响应超时",
+            apps = apps,
+            appsLoaded = true,
+        ),
+        focus = "action:retry",
+    )
+
+    @Test
+    fun home08Update() = home("08_update_available", library.copy(update = UpdateInfo(9, "v0.1.9", "", 1)), focus = "item:r3")
+
+    // ---- other screens --------------------------------------------------------------------
+
+    @Test
+    fun settings09Top() = snap("09_settings", focus = "setting:账号") {
+        SettingsScreen(library, settingsUi, NoSettings, {}, {}, {})
+    }
+
+    @Test
+    fun settings10HomeButton() = snap("10_settings_home_button", focus = "setting:主页接管服务", scroll = 6) {
+        SettingsScreen(library, settingsUi, NoSettings, {}, {}, {})
+    }
+
+    @Test
+    fun login11Phone() = snap("11_phone_login") {
+        PhoneLoginScreen(0, { _, _, _ -> null }, {}, {}, previewUrl = "http://192.168.1.23:8765/?t=k7m2qx9p4hw3")
+    }
+
+    @Test
+    fun login12Manual() = snap("12_manual_login", focus = "field:服务器地址") {
+        ManualLoginScreen({ _, _, _ -> null }, {}, {})
+    }
+
+    /** Not a screenshot: writes the phone-side login page so CI can render it in a browser. */
+    @Test
+    fun phoneWebPage() {
+        val server = PhoneSetupServer { _, _, _ -> null }
+        val dir = File("build/phone-preview").apply { mkdirs() }
+        File(dir, "phone_form.html").writeText(server.formPage())
+        File(dir, "phone_error.html").writeText(server.formPage("用户名或密码不对", "https://emby.example.com", "xiaowang"))
+        File(dir, "phone_done.html").writeText(server.donePage())
+    }
+
+    // ---- helpers --------------------------------------------------------------------------
+
+    private fun home(name: String, state: HomeState, focus: String? = null, scroll: Int = 0) = snap(name, focus, scroll) {
+        HomeScreen(state = state, actions = FakeActions, onOpenSettings = {}, onPhoneLogin = {}, onManualLogin = {})
+    }
+
+    private fun snap(name: String, focus: String? = null, scroll: Int = 0, content: @Composable () -> Unit) {
+        paparazzi.snapshot(name) {
+            CompositionLocalProvider(
+                LocalPreviewImages provides images,
+                LocalPreviewFocus provides focus,
+                LocalPreviewScroll provides scroll,
+            ) {
+                FireTvHomeTheme { content() }
+            }
+        }
+    }
+
+    private object FakeActions : HomeActions {
+        private fun art(kind: String, id: String) = "art://$kind/$id".takeIf { it in images }
+        override fun posterUrl(item: EmbyItem, heightPx: Int) = art("poster", item.id)
+        override fun thumbUrl(item: EmbyItem, widthPx: Int) = art("thumb", item.id) ?: art("backdrop", item.id)
+        override fun backdropUrl(item: EmbyItem, widthPx: Int) = art("backdrop", item.id)
+        override fun logoUrl(item: EmbyItem, heightPx: Int) = art("logo", item.id)
+        override fun openItem(item: EmbyItem) = true
+        override fun openApp(app: AppEntry) = true
+        override fun openSystemSettings() = true
+        override fun isPinned(packageName: String) = packageName == "media" || packageName == "video"
+        override fun togglePin(packageName: String) = Unit
+        override fun retry() = Unit
+        override fun installUpdate() = Unit
+    }
+
+    private object NoSettings : SettingsActions {
+        override fun logout() = Unit
+        override fun refreshRecommendations() = Unit
+        override fun cycleClient() = Unit
+        override fun enableRedirect(): String? = null
+        override fun toggleRedirect() = Unit
+        override fun openAmazonHome() = Unit
+        override fun setBackdrops(on: Boolean) = Unit
+        override fun checkUpdate() = Unit
+        override fun installUpdate() = Unit
+        override fun clearCrash() = Unit
+    }
+
+    private companion object {
+        fun load(name: String): ImageBitmap? =
+            WalkthroughTest::class.java.classLoader!!.getResourceAsStream("art/$name.png")?.use {
+                BitmapFactory.decodeStream(it)?.asImageBitmap()
+            }
+
+        val images: Map<String, ImageBitmap> by lazy {
+            val out = HashMap<String, ImageBitmap>()
+            val posters = (1..9).map { "r$it" } + (1..8).map { "l$it" }
+            posters.forEach { id -> load("poster_$id")?.let { out["art://poster/$id"] = it } }
+            listOf("e1", "m1", "e2", "r3", "r6").forEach { id -> load("backdrop_$id")?.let { out["art://backdrop/$id"] = it } }
+            listOf("e1", "m1", "e2", "e3", "e4").forEach { id -> load("thumb_$id")?.let { out["art://thumb/$id"] = it } }
+            listOf("e1", "m1", "r3", "r6").forEach { id -> load("logo_$id")?.let { out["art://logo/$id"] = it } }
+            out
+        }
+
+        fun banner(name: String) = load("banner_$name")
+
+        val apps = listOf(
+            AppEntry("media", "影音中心", banner("media"), null),
+            AppEntry("video", "视频站", banner("video"), null),
+            AppEntry("music", "音乐", banner("music"), null),
+            AppEntry("send", "文件快传", banner("send"), null),
+            AppEntry("down", "下载器", banner("down"), null),
+            AppEntry("web", "浏览器", banner("web"), null),
+        )
+
+        fun movie(id: String, name: String, year: Int, rating: Double, genres: List<String>, overview: String, minutes: Int = 112) =
+            EmbyItem(
+                id = id,
+                name = name,
+                type = "Movie",
+                year = year,
+                rating = rating,
+                genres = genres,
+                overview = overview,
+                runTimeTicks = minutes * 600_000_000L,
+                officialRating = "PG-13",
+            )
+
+        fun episode(
+            id: String,
+            series: String,
+            season: Int,
+            episode: Int,
+            name: String,
+            overview: String,
+            progress: Double? = null,
+        ) = EmbyItem(
+            id = id,
+            name = name,
+            type = "Episode",
+            seriesName = series,
+            seasonNumber = season,
+            episodeNumber = episode,
+            overview = overview,
+            rating = 8.6,
+            genres = listOf("剧情", "冒险"),
+            runTimeTicks = 48 * 600_000_000L,
+            userData = progress?.let { UserData(playedPercentage = it) },
+        )
+
+        val resume = listOf(
+            episode(
+                "e1", "山海之间", 2, 5, "雾中的渡口",
+                "雾封住了渡口，阿远不得不在老船夫家借宿一晚。那一夜，他第一次听说了关于山那边的故事。",
+                progress = 42.0,
+            ),
+            movie(
+                "m1", "午夜列车", 2021, 7.8, listOf("悬疑", "剧情"),
+                "一列深夜开出的火车上，七个素不相识的乘客发现彼此的过去紧紧相连，而列车不会在天亮前停下。",
+            ).copy(userData = UserData(playedPercentage = 63.0)),
+            episode("e2", "星际旅人", 1, 3, "回声", "信号在第七天传了回来，只是声音来自三年前的自己。", progress = 76.0),
+        )
+
+        val nextUp = listOf(
+            episode("e3", "城市夜行", 3, 1, "新的开始", "新的一季从一场暴雨开始。"),
+            episode("e4", "厨房里的人", 1, 8, "最后一道菜", "比赛进入最后一轮，每个人只剩一次机会。"),
+        )
+
+        private val recTitles = listOf("远方来信", "风起时", "白夜", "海边的夏天", "无声的证人", "第十一个房间", "归途", "灯塔", "沙丘之上")
+        private val recGenres = listOf(
+            listOf("剧情"), listOf("爱情", "剧情"), listOf("悬疑", "惊悚"), listOf("家庭"), listOf("犯罪", "悬疑"),
+            listOf("科幻", "惊悚"), listOf("公路", "剧情"), listOf("奇幻"), listOf("冒险"),
+        )
+        val recommended = recTitles.mapIndexed { i, title ->
+            movie(
+                "r${i + 1}", title, 2014 + i, 7.1 + (i % 4) * 0.4, recGenres[i],
+                if (i == 2) {
+                    "极昼的小镇上，太阳整整一个月没有落下。一位刚来报到的警察发现，镇上每个人都在隐瞒同一件事。"
+                } else {
+                    "一段示例简介，用来展示两行以内的排版效果。"
+                },
+                minutes = 96 + i * 7,
+            )
+        }
+
+        private val latestTitles = listOf("厨房里的人", "城市夜行", "星际旅人", "山海之间", "午夜列车", "蓝色时刻", "林中小屋", "潮汐")
+        val latest = latestTitles.mapIndexed { i, title ->
+            movie("l${i + 1}", title, 2024, 7.5, listOf("剧情"), "最近加入片库。")
+        }
+
+        val library = HomeState(
+            loggedIn = true,
+            userName = "小王",
+            serverLabel = "emby.example.com",
+            rows = listOf(
+                MediaRow(RowKind.RESUME, "继续观看", resume),
+                MediaRow(RowKind.NEXT_UP, "接着看下一集", nextUp),
+                MediaRow(RowKind.RECOMMENDED, "为你推荐", recommended, subtitle = "因为你看过 《午夜列车》、《山海之间》"),
+                MediaRow(RowKind.LATEST, "最近添加", latest),
+            ),
+            apps = apps,
+            appsLoaded = true,
+        )
+
+        val settingsUi = SettingsUi(
+            serviceEnabled = true,
+            canSelfEnable = true,
+            redirectOn = true,
+            clients = listOf(EmbyClientApp("tv.emby.embyatv", "Emby")),
+            chosenClient = null,
+            crash = null,
+            events = emptyList(),
+            adbCommand = "adb shell pm grant io.github.explorew.firetvhome android.permission.WRITE_SECURE_SETTINGS",
+        )
+    }
+}

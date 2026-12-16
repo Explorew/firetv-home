@@ -50,7 +50,7 @@ fun AppRoot(vm: HomeViewModel, homeSignal: Int) {
                     onPhoneLogin = { screen = Screen.PHONE_LOGIN },
                     onManualLogin = { screen = Screen.MANUAL_LOGIN },
                 )
-                Screen.SETTINGS -> SettingsScreen(
+                Screen.SETTINGS -> SettingsRoute(
                     state = state,
                     vm = vm,
                     onBack = { screen = Screen.HOME },
@@ -58,13 +58,13 @@ fun AppRoot(vm: HomeViewModel, homeSignal: Int) {
                     onManualLogin = { screen = Screen.MANUAL_LOGIN },
                 )
                 Screen.PHONE_LOGIN -> PhoneLoginScreen(
-                    state = state,
-                    vm = vm,
+                    loginCount = state.loginCount,
+                    onSubmit = vm::loginBlocking,
                     onDone = { screen = Screen.HOME },
                     onBack = { screen = if (state.loggedIn) Screen.SETTINGS else Screen.HOME },
                 )
                 Screen.MANUAL_LOGIN -> ManualLoginScreen(
-                    vm = vm,
+                    onSubmit = { server, user, password -> vm.login(server, user, password) },
                     onDone = { screen = Screen.HOME },
                     onBack = { screen = if (state.loggedIn) Screen.SETTINGS else Screen.HOME },
                 )

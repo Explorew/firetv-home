@@ -49,7 +49,7 @@ class EmbyClient(
 
         private val listFields = mapOf(
             "Fields" to "Overview,Genres,ProductionYear,CommunityRating,OfficialRating,RunTimeTicks,BackdropImageTags,PrimaryImageAspectRatio",
-            "EnableImageTypes" to "Primary,Backdrop,Thumb",
+            "EnableImageTypes" to "Primary,Backdrop,Thumb,Logo",
             "ImageTypeLimit" to "1",
             "EnableUserData" to "true",
         )
@@ -123,7 +123,7 @@ class EmbyClient(
      * "Because you watched": similar titles to the last few things the user
      * finished, interleaved, minus anything already watched. At most six requests.
      */
-    suspend fun recommendations(limit: Int = 24): List<EmbyItem> = coroutineScope {
+    suspend fun recommendations(limit: Int = 24): Recommendations = coroutineScope {
         val recent = items(
             "/emby/Users/$userId/Items",
             mapOf(
@@ -133,14 +133,19 @@ class EmbyClient(
                 "Recursive" to "true",
                 "IncludeItemTypes" to "Movie,Episode",
                 "Limit" to "20",
-                "Fields" to "SeriesId",
+                "Fields" to "SeriesId,SeriesName",
                 "EnableImages" to "false",
             ),
         )
-        val seeds = recent
-            .map { item -> item.seriesId?.takeIf { item.isEpisode && it.isNotBlank() } ?: item.id }
-            .distinct()
+        val seedItems = recent
+            .map { item ->
+                val id = item.seriesId?.takeIf { item.isEpisode && it.isNotBlank() } ?: item.id
+                id to item.displayTitle
+            }
+            .distinctBy { it.first }
             .take(5)
+        val seeds = seedItems.map { it.first }
+        val basedOn = seedItems.map { it.second }.filter { it.isNotBlank() }.take(2)
         val similar = seeds.map { seed ->
             async {
                 runCatching {
@@ -155,7 +160,7 @@ class EmbyClient(
             id = { it.id },
             reject = { it.userData?.played == true },
         )
-        if (picked.size >= 8) return@coroutineScope picked
+        if (picked.size >= 8) return@coroutineScope Recommendations(picked, basedOn)
         // New account or no history yet: fill with unwatched titles at random.
         val filler = runCatching {
             items(
@@ -169,7 +174,7 @@ class EmbyClient(
                 ),
             )
         }.getOrDefault(emptyList())
-        (picked + filler).distinctBy { it.id }.take(limit)
+        Recommendations((picked + filler).distinctBy { it.id }.take(limit), if (picked.isEmpty()) emptyList() else basedOn)
     }
 
     // ---- images -------------------------------------------------------------------
@@ -182,6 +187,19 @@ class EmbyClient(
                 "$server/emby/Items/${item.seriesId}/Images/Primary?maxHeight=$heightPx&quality=85&tag=$seriesTag"
             item.imageTags["Primary"] != null ->
                 "$server/emby/Items/${item.id}/Images/Primary?maxHeight=$heightPx&quality=85&tag=${item.imageTags["Primary"]}"
+            else -> null
+        }
+    }
+
+    /** Transparent title artwork ("logo"); for episodes, the show's logo. */
+    fun logoUrl(item: EmbyItem, heightPx: Int): String? {
+        val server = prefs.embyServer ?: return null
+        val own = item.imageTags["Logo"]
+        return when {
+            own != null -> "$server/emby/Items/${item.id}/Images/Logo?maxHeight=$heightPx&quality=90&tag=$own"
+            item.parentLogoItemId != null && item.parentLogoImageTag != null ->
+                "$server/emby/Items/${item.parentLogoItemId}/Images/Logo?maxHeight=$heightPx&quality=90" +
+                    "&tag=${item.parentLogoImageTag}"
             else -> null
         }
     }

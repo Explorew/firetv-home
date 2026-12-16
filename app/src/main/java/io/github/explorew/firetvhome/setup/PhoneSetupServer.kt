@@ -110,7 +110,7 @@ class PhoneSetupServer(
 
     // ---- HTML ---------------------------------------------------------------------
 
-    private fun formPage(error: String? = null, server: String = "", user: String = ""): String {
+    internal fun formPage(error: String? = null, server: String = "", user: String = ""): String {
         val esc = FormCodec::escapeHtml
         val errorHtml = error?.let { "<div class=\"err\">${esc(it)}</div>" }.orEmpty()
         return page(
@@ -135,7 +135,7 @@ class PhoneSetupServer(
         )
     }
 
-    private fun donePage() = page("登录成功", "<p class=\"ok\">✓ 已登录，看电视吧。</p><p class=\"sub\">可以关掉这个页面了。</p>")
+    internal fun donePage() = page("登录成功", "<p class=\"ok\">✓ 已登录，看电视吧。</p><p class=\"sub\">可以关掉这个页面了。</p>")
 
     private fun expiredPage() = page("链接已失效", "<p>请重新扫描电视上的二维码。</p>")
 
