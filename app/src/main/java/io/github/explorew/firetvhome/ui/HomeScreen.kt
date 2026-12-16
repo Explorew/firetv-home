@@ -136,6 +136,10 @@ fun HomeScreen(
         }
     }
 
+    LaunchedEffect(state.updateMessage) {
+        state.updateMessage?.let { focused = Spotlight.Message("安装更新", it) }
+    }
+
     // Which row holds the first focus target; focus moves there whenever it changes,
     // until the user starts navigating on their own.
     val firstRowKey = when {

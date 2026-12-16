@@ -29,6 +29,7 @@ object Diagnostics {
         val file = crashFile(context)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching { Prefs(context).lastCrashAt = System.currentTimeMillis() }
             runCatching {
                 val trace = StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString()
                 file.writeText("${Date()}  thread=${thread.name}\n$trace")

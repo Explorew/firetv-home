@@ -42,6 +42,12 @@ https://github.com/Explorew/firetv-home/releases/latest/download/firetv-home.apk
 
 需要临时用亚马逊主页时：设置 → 「暂时回到亚马逊主页」（5 分钟内不接管）。
 
+### 出问题时
+
+- 应用刚崩溃过的 2 分钟内，Home 键接管会自动暂停，不会卡在崩溃循环里。
+- 设置 → 「查看诊断信息」里有最近事件和上次崩溃记录，拍照发给开发者即可。
+- 彻底关闭接管：`adb shell settings put secure enabled_accessibility_services ""`，或直接卸载：`adb uninstall io.github.explorew.firetvhome`。
+
 ## 开发
 
 - Kotlin + Jetpack Compose for TV，minSdk 25（Fire OS 6+），无 Google Play 依赖。

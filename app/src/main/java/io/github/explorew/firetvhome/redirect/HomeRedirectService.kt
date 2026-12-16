@@ -34,6 +34,12 @@ class HomeRedirectService : AccessibilityService() {
         if (!isHome || !::prefs.isInitialized) return
         if (!prefs.redirectEnabled) return
         if (System.currentTimeMillis() < prefs.redirectPausedUntil) return
+        // Crash-loop guard: if FireTV Home crashed moments ago, let Amazon's home stay up
+        // instead of relaunching a possibly broken app on every Home press.
+        if (System.currentTimeMillis() - prefs.lastCrashAt in 0 until CRASH_COOLDOWN_MS) {
+            Diagnostics.log("刚发生过崩溃，暂停接管")
+            return
+        }
 
         val now = SystemClock.elapsedRealtime()
         if (now - lastLaunchAt < DEBOUNCE_MS) return
@@ -53,5 +59,6 @@ class HomeRedirectService : AccessibilityService() {
 
     private companion object {
         const val DEBOUNCE_MS = 600L
+        const val CRASH_COOLDOWN_MS = 2 * 60 * 1000L
     }
 }
