@@ -40,12 +40,12 @@ import coil.request.ImageRequest
 import io.github.explorew.firetvhome.data.AppEntry
 
 object CardSizes {
-    val PosterWidth = 124.dp
-    val PosterHeight = 186.dp
-    val WideWidth = 248.dp
-    val WideHeight = 140.dp
-    val AppWidth = 176.dp
-    val AppHeight = 99.dp
+    val PosterWidth = 116.dp
+    val PosterHeight = 174.dp
+    val WideWidth = 220.dp
+    val WideHeight = 124.dp
+    val AppWidth = 160.dp
+    val AppHeight = 90.dp
     val Corner = 10.dp
 }
 

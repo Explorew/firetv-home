@@ -168,7 +168,7 @@ fun HomeScreen(
                 spotlight = spotlight,
                 modifier = Modifier
                     .padding(horizontal = ScreenPadding)
-                    .height(178.dp)
+                    .height(164.dp)
                     .fillMaxWidth(0.58f),
             )
             LazyColumn(
@@ -322,7 +322,7 @@ private fun MediaRowView(
                 imageUrl = imageUrl(item),
                 width = if (wide) CardSizes.WideWidth else CardSizes.PosterWidth,
                 height = if (wide) CardSizes.WideHeight else CardSizes.PosterHeight,
-                badge = if (wide) (item.episodeLabel ?: item.displayTitle) else null,
+                badge = if (wide) item.episodeLabel else null,
                 progress = if (row.kind == RowKind.RESUME) item.progress else null,
                 onClick = { onClick(item) },
                 modifier = (if (index == 0) firstItemModifier else Modifier)
