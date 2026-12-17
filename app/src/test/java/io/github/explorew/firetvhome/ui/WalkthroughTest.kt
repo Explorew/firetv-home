@@ -112,6 +112,28 @@ class WalkthroughTest {
     @Test
     fun home17AppMenu() = home("17_long_press_app", library, focus = "menu:open", scroll = 4, menu = "app:video")
 
+    /** 接着看 with titles that have only a poster, and one with no artwork at all. */
+    @Test
+    fun home40PosterFallback() = home("40_home_poster_fallback", posterFallback, focus = "item:l3")
+
+    @Test
+    fun home41PosterFallbackMenu() = home("41_poster_fallback_menu", posterFallback, focus = "menu:open", menu = "item:l3")
+
+    private val posterFallback
+        get() = library.copy(
+            rows = listOf(
+                MediaRow(
+                    RowKind.RESUME,
+                    "继续观看",
+                    listOf(
+                        latest[2].withUserData { it.copy(playedPercentage = 35.0) },
+                        movie("n1", "长夜将尽", 2025, 7.1, listOf("剧情"), "这部片子在 Emby 里一张图都没有。")
+                            .withUserData { it.copy(playedPercentage = 12.0) },
+                    ) + resume,
+                ),
+            ) + library.rows.drop(2),
+        )
+
     @Test
     fun home08Update() = home("08_update_available", library.copy(update = UpdateInfo(9, "v0.1.9", "", 1)), focus = "item:r3")
 

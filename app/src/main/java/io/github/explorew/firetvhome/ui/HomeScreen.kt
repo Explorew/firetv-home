@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -178,6 +179,7 @@ fun HomeScreen(
     val density = LocalDensity.current
     val posterPx = with(density) { CardSizes.PosterHeight.roundToPx() }
     val widePx = with(density) { CardSizes.WideWidth.roundToPx() }
+    val wideHeightPx = with(density) { CardSizes.WideHeight.roundToPx() }
     val live = LocalPreviewImages.current == null
 
     // A launcher never closes on Back.
@@ -356,6 +358,8 @@ fun HomeScreen(
                                 imageUrl = { item ->
                                     if (row.wide) actions.thumbUrl(item, widePx) else actions.posterUrl(item, posterPx)
                                 },
+                                // For 接着看 cards whose title has no landscape still.
+                                stillPosterUrl = { item -> actions.posterUrl(item, wideHeightPx) },
                                 onFocus = { spot.focused = Spotlight.Media(it) },
                                 onClick = openItem,
                                 onMenu = { menu = MenuTarget.Media(it, row.allowDismiss, row.queued) },
@@ -395,7 +399,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = Edge, end = Edge, top = HeaderTop)
-                    .height(HeaderHeight),
+                    .heightIn(min = HeaderHeight),
             )
 
             menu?.let { target ->
@@ -593,6 +597,7 @@ private fun MediaRowView(
     modifier: Modifier,
     firstItemModifier: Modifier,
     imageUrl: (EmbyItem) -> String?,
+    stillPosterUrl: (EmbyItem) -> String?,
     onFocus: (EmbyItem) -> Unit,
     onClick: (EmbyItem) -> Unit,
     onMenu: (EmbyItem) -> Unit,
@@ -606,9 +611,11 @@ private fun MediaRowView(
         itemsIndexed(row.items, key = { _, item -> item.id }) { index, item ->
             val itemModifier = (if (index == 0) firstItemModifier else Modifier).menuKey { onMenu(item) }
             if (row.wide) {
+                val still = imageUrl(item)
                 WideCard(
                     title = item.displayTitle,
-                    imageUrl = imageUrl(item),
+                    imageUrl = still,
+                    posterUrl = stillPosterUrl(item),
                     progress = item.progress,
                     onClick = { onClick(item) },
                     onLongClick = { onMenu(item) },
@@ -840,8 +847,8 @@ internal fun Clock() {
     val time = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val date = remember { SimpleDateFormat("M月d日 EEE", Locale.CHINA) }
     Column(horizontalAlignment = Alignment.End) {
-        Text(time.format(Date(now)), style = TvType.ClockTime, color = Palette.Text)
-        Text(date.format(Date(now)), style = TvType.ClockDate, color = ClockDateColor)
+        Text(time.format(Date(now)), style = TvType.ClockTime, color = Palette.Text, maxLines = 1, softWrap = false)
+        Text(date.format(Date(now)), style = TvType.ClockDate, color = ClockDateColor, maxLines = 1, softWrap = false)
     }
 }
 
@@ -851,24 +858,34 @@ internal fun Clock() {
 internal fun ItemMenu(
     target: MenuTarget,
     actions: HomeActions,
-    posterPx: Int,
+    @Suppress("UNUSED_PARAMETER") posterPx: Int,
     @Suppress("UNUSED_PARAMETER") widePx: Int,
     onOpen: (EmbyItem) -> Unit,
     onPinChanged: (AppEntry, Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val artPx = with(LocalDensity.current) { MenuArtWidth.roundToPx() }
+    val artHeightPx = with(LocalDensity.current) { MenuArtHeight.roundToPx() }
     when (target) {
         is MenuTarget.Media -> if (target.item.isPlaceholder) {
             PlaceholderMenu(target.item, onOpen = onOpen, onRemove = { actions.removeFromQueue(it) }, onDismiss = onDismiss)
         } else {
             val item = target.item
-            val art = actions.thumbUrl(item, artPx) ?: actions.backdropUrl(item, artPx) ?: actions.posterUrl(item, posterPx)
+            val still = actions.thumbUrl(item, artPx) ?: actions.backdropUrl(item, artPx)
+            val poster = if (still == null) actions.posterUrl(item, artHeightPx) else null
             ActionMenu(
                 title = item.displayTitle,
                 facts = menuFacts(item),
                 onDismiss = onDismiss,
-                artwork = { RemoteImage(art, item.displayTitle, MenuArtWidth, MenuArtHeight, Modifier.fillMaxSize()) },
+                artwork = when {
+                    still != null -> {
+                        { RemoteImage(still, item.displayTitle, MenuArtWidth, MenuArtHeight, Modifier.fillMaxSize()) }
+                    }
+                    poster != null -> {
+                        { PosterStill(poster, item.displayTitle, MenuArtWidth, MenuArtHeight, Modifier.fillMaxSize()) }
+                    }
+                    else -> null
+                },
                 actions = buildList {
                     add(MenuAction("open", "在 Emby 中打开", Icons.Outlined.PlayArrow, leavesApp = true) { onOpen(item) })
                     if (item.isEpisode && item.seriesId != null) {

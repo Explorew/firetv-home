@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,9 +43,12 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -69,6 +73,7 @@ import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import coil.compose.AsyncImagePainter
 import coil.request.ImageRequest
+import coil.size.Size as CoilSize
 import io.github.explorew.firetvhome.data.AppEntry
 import kotlinx.coroutines.launch
 
@@ -366,7 +371,10 @@ fun PosterCard(
     }
 }
 
-/** Landscape still for "接着看". The only extra is a thin progress line. */
+/**
+ * Landscape still for "接着看". The only extra is a thin progress line. A title with no
+ * landscape still shows its poster on a field of its own colours ([posterUrl]).
+ */
 @Composable
 fun WideCard(
     title: String,
@@ -377,6 +385,7 @@ fun WideCard(
     onLongClick: (() -> Unit)? = null,
     previewKey: String? = null,
     onFocused: () -> Unit = {},
+    posterUrl: String? = null,
 ) {
     TvCard(
         onClick = onClick,
@@ -387,7 +396,7 @@ fun WideCard(
         onLongClick = onLongClick,
         onFocused = onFocused,
     ) {
-        Artwork(title, imageUrl, CardSizes.WideWidth, CardSizes.WideHeight)
+        WideArtwork(title, imageUrl, posterUrl, CardSizes.WideWidth, CardSizes.WideHeight)
         if (progress != null) ProgressLine(progress, Modifier.align(Alignment.BottomStart))
     }
 }
@@ -396,20 +405,106 @@ fun WideCard(
 private fun BoxScope.Artwork(title: String, url: String?, width: Dp, height: Dp) {
     var failed by remember(url) { mutableStateOf(false) }
     if (url == null || failed) {
-        Text(
-            text = title,
-            style = TvType.CardLabel,
-            color = Palette.TextMuted,
-            textAlign = TextAlign.Center,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(10.dp),
-        )
+        TitleTile(title, large = false)
     } else {
         RemoteImage(url, title, width, height, Modifier.fillMaxSize(), onFailed = { failed = true })
     }
+}
+
+/** The landscape still; else the poster on its own colours; else the title tile. */
+@Composable
+private fun BoxScope.WideArtwork(title: String, still: String?, poster: String?, width: Dp, height: Dp) {
+    var stage by remember(still, poster) {
+        mutableIntStateOf(
+            when {
+                still != null -> 0
+                poster != null -> 1
+                else -> 2
+            },
+        )
+    }
+    when (stage) {
+        0 -> RemoteImage(still, title, width, height, Modifier.fillMaxSize(), onFailed = { stage = if (poster != null) 1 else 2 })
+        1 -> PosterStill(poster, title, width, height, Modifier.fillMaxSize(), onFailed = { stage = 2 })
+        else -> TitleTile(title, large = true)
+    }
+}
+
+/**
+ * A landscape tile built from a portrait poster (see [bakePosterStill]): one bitmap, made off
+ * the main thread at the slot's exact size and cached by Coil.
+ */
+@Composable
+fun PosterStill(
+    url: String?,
+    contentDescription: String?,
+    width: Dp,
+    height: Dp,
+    modifier: Modifier = Modifier,
+    onFailed: (() -> Unit)? = null,
+) {
+    if (url == null) return
+    val density = LocalDensity.current
+    val widthPx = with(density) { width.roundToPx() }
+    val heightPx = with(density) { height.roundToPx() }
+    val preview: ImageBitmap? = LocalPreviewImages.current?.get(url)
+    if (preview != null) {
+        val baked = remember(url, widthPx, heightPx) { bakePosterStill(preview.asAndroidBitmap(), widthPx, heightPx).asImageBitmap() }
+        Image(baked, contentDescription, modifier, contentScale = ContentScale.Crop)
+        return
+    }
+    val context = LocalContext.current
+    val request = remember(url, widthPx, heightPx) {
+        ImageRequest.Builder(context)
+            .data(url)
+            // The poster URL already asks the server for the slot's height.
+            .size(CoilSize.ORIGINAL)
+            .transformations(PosterStillTransformation(widthPx, heightPx))
+            .crossfade(160)
+            .build()
+    }
+    val onError: ((AsyncImagePainter.State.Error) -> Unit)? = onFailed?.let { failed ->
+        { _: AsyncImagePainter.State.Error -> failed() }
+    }
+    AsyncImage(
+        model = request,
+        contentDescription = contentDescription,
+        modifier = modifier,
+        onError = onError,
+        contentScale = ContentScale.Crop,
+        filterQuality = FilterQuality.Low,
+    )
+}
+
+/**
+ * No artwork at all (a pushed title that isn't in the library yet, a broken image): the title,
+ * set large and bold on a dark wash whose hue comes from the title, so each one looks its own.
+ */
+@Composable
+private fun BoxScope.TitleTile(title: String, large: Boolean) {
+    val wash = remember(title) { titleWash(title) }
+    Spacer(
+        Modifier
+            .fillMaxSize()
+            .background(wash),
+    )
+    Text(
+        text = title,
+        style = if (large) TvType.TileTitleLarge else TvType.TileTitle,
+        color = Palette.Text,
+        maxLines = if (large) 2 else 4,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .align(Alignment.BottomStart)
+            .padding(if (large) 14.dp else 10.dp),
+    )
+}
+
+private fun titleWash(title: String): Brush {
+    val hue = (((title.hashCode() % 360) + 360) % 360).toFloat()
+    return Brush.linearGradient(
+        listOf(Color.hsv(hue, 0.32f, 0.26f), Color.hsv((hue + 28f) % 360f, 0.36f, 0.11f)),
+    )
 }
 
 @Composable

@@ -227,7 +227,7 @@ fun PageClock(modifier: Modifier = Modifier) {
         modifier
             .fillMaxWidth()
             .padding(top = 22.dp, end = 56.dp)
-            .height(42.dp),
+            .heightIn(min = 42.dp),
         contentAlignment = Alignment.CenterEnd,
     ) {
         Clock()

@@ -62,7 +62,7 @@ internal object TvType {
     val Avatar = TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
     val Pill = TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
     val ClockTime = TextStyle(fontSize = 25.sp, lineHeight = 27.sp, fontWeight = FontWeight.Light, fontFeatureSettings = "tnum")
-    val ClockDate = TextStyle(fontSize = 12.sp, lineHeight = 15.sp)
+    val ClockDate = TextStyle(fontSize = 12.sp, lineHeight = 16.sp)
     val PanelTitle = TextStyle(fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold)
     val PanelFacts = TextStyle(fontSize = 14.sp, lineHeight = 20.sp)
     val MenuItem = TextStyle(fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium)
@@ -87,6 +87,10 @@ internal object TvType {
     val ResultTitle = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
     val ResultYear = TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
     val Notice = TextStyle(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold)
+
+    // Cards with no artwork at all
+    val TileTitle = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold)
+    val TileTitleLarge = TextStyle(fontSize = 19.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold)
 }
 
 /** Han, kana, hangul and full-width forms. */
