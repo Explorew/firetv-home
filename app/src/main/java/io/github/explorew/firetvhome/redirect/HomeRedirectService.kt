@@ -24,10 +24,12 @@ import io.github.explorew.firetvhome.data.Prefs
  * It receives only window-state events from Amazon's launcher package (see
  * res/xml/home_redirect_service.xml), never reads screen content and does no polling.
  *
- * On Android 10+ an app may only bring itself to the front while it has a visible window,
- * so the service first lays a plain cover over Amazon's home (an accessibility overlay,
- * which needs no extra permission). That also hides Amazon's home screen during the switch.
- * The cover goes away as soon as FireTV Home is showing, or after a short timeout.
+ * Where the system lets a bound accessibility service bring its app to the front directly
+ * (Fire OS 14 does), that is all it does: no extra drawing, no flash. If FireTV Home isn't
+ * on screen shortly after, it falls back to laying a plain cover over Amazon's home (an
+ * accessibility overlay, no extra permission) and trying again: on Android 10+ an app with
+ * a visible window may always come to the front. The cover lifts as soon as FireTV Home is
+ * showing, or after a short timeout.
  */
 class HomeRedirectService : AccessibilityService() {
     private lateinit var prefs: Prefs
@@ -81,10 +83,14 @@ class HomeRedirectService : AccessibilityService() {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
             .putExtra(MainActivity.EXTRA_FROM_HOME_BUTTON, true)
         if (Build.VERSION.SDK_INT >= 29) {
-            val shown = showCover()
+            val launchedAt = SystemClock.elapsedRealtime()
             start(intent, reason)
-            // Retry once the cover has been drawn: from then on the app counts as visible.
-            if (shown) main.postDelayed({ if (cover != null) start(intent, "$reason·重试") }, 140)
+            main.postDelayed({
+                if (lastHomeShownAt >= launchedAt) return@postDelayed
+                Diagnostics.log("直接切回没有成功，改用遮罩再试")
+                // Retry once the cover has been drawn: from then on the app counts as visible.
+                if (showCover()) main.postDelayed({ start(intent, "$reason·重试") }, 120)
+            }, FALLBACK_AFTER_MS)
         } else {
             // Android 9 and older hold direct launches for 5 s after Home; a launch that
             // AlarmManager delivers is not held (see RedirectControl.prepareLaunchPath).
@@ -171,16 +177,20 @@ class HomeRedirectService : AccessibilityService() {
         private const val DEBOUNCE_MS = 600L
         private const val CRASH_COOLDOWN_MS = 2 * 60 * 1000L
         private const val COVER_TIMEOUT_MS = 2_500L
+        private const val FALLBACK_AFTER_MS = 700L
         private const val BOOT_WINDOW_MS = 4 * 60 * 1000L
         private const val COVER_COLOR = 0xFF0B0D12.toInt()
 
         @Volatile private var instance: HomeRedirectService? = null
+        @Volatile private var lastHomeShownAt = 0L
 
         val isConnected: Boolean get() = instance != null
 
         /** Called when FireTV Home is on screen: lift the cover once our first frame is up. */
         fun onHomeShown() {
+            lastHomeShownAt = SystemClock.elapsedRealtime()
             val service = instance ?: return
+            if (service.cover == null) return
             service.main.postDelayed({ service.hideCover() }, 90)
         }
     }
