@@ -36,6 +36,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -154,7 +155,11 @@ object TmdbArt {
     @Volatile
     private var appContext: Context? = null
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // A bug in here must never crash the launcher (a crash also pauses the Home takeover):
+    // log it and carry on without TMDb art.
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.e(TAG, "TMDb art stopped", e) },
+    )
     private val configLock = Mutex()
     private val seriesLock = Mutex()
     private val screenSignal = Channel<Unit>(Channel.CONFLATED)
