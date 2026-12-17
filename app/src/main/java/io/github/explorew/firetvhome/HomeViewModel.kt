@@ -10,6 +10,7 @@ import io.github.explorew.firetvhome.data.AppEntry
 import io.github.explorew.firetvhome.data.AppsRepository
 import io.github.explorew.firetvhome.data.Diagnostics
 import io.github.explorew.firetvhome.data.Prefs
+import io.github.explorew.firetvhome.data.SearchIndex
 import io.github.explorew.firetvhome.emby.EmbyClient
 import io.github.explorew.firetvhome.emby.EmbyException
 import io.github.explorew.firetvhome.emby.EmbyItem
@@ -251,6 +252,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun login(server: String, username: String, password: String): String? = try {
         emby.login(server, username, password)
+        SearchIndex.clear(getApplication())
         Diagnostics.log("Emby 登录成功：${prefs.embyUserName} @ ${prefs.embyServer}")
         _state.update {
             it.copy(
@@ -277,6 +279,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             emby.logout()
             prefs.clearEmbySession()
+            SearchIndex.clear(getApplication())
             saveCachedRows(emptyList())
             _state.update { it.copy(loggedIn = false, userName = null, rows = emptyList(), rowsError = null) }
         }

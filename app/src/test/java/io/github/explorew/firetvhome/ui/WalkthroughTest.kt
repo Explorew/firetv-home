@@ -324,6 +324,7 @@ class WalkthroughTest {
 
         val settingsUi = SettingsUi(
             serviceEnabled = true,
+            serviceRunning = true,
             canSelfEnable = true,
             redirectOn = true,
             clients = listOf(EmbyClientApp("tv.emby.embyatv", "Emby")),

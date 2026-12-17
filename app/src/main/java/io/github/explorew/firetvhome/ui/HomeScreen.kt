@@ -472,10 +472,13 @@ private fun rememberEdgeScrollSpec(): BringIntoViewSpec {
     return remember(density) {
         val lead = with(density) { ScreenPadding.toPx() }
         val trail = with(density) { (ScreenPadding + 64.dp).toPx() }
+        // A focused card is drawn ~6% larger; its reported bounds grow by a few pixels each
+        // side while it animates. Ignore that so the row doesn't nudge back and forth.
+        val slack = with(density) { 14.dp.toPx() }
         object : BringIntoViewSpec {
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = when {
-                offset < lead -> offset - lead
-                offset + size > containerSize - trail -> offset + size - (containerSize - trail)
+                offset < lead - slack -> offset - lead
+                offset + size > containerSize - trail + slack -> offset + size - (containerSize - trail)
                 else -> 0f
             }
         }
@@ -490,8 +493,14 @@ private fun rememberPinnedRowSpec(): BringIntoViewSpec {
     return remember(density) {
         // Row header (≈26dp) + gap (8dp) + card padding (10dp) + list top padding (6dp).
         val pin = with(density) { 50.dp.toPx() }
+        // Moving within a row only changes the card's bounds by its lift animation (a few
+        // pixels); moving between rows changes them by a whole row. Only the latter scrolls.
+        val slack = with(density) { 28.dp.toPx() }
         object : BringIntoViewSpec {
-            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = offset - pin
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                val distance = offset - pin
+                return if (kotlin.math.abs(distance) < slack) 0f else distance
+            }
         }
     }
 }

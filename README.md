@@ -38,6 +38,13 @@ https://github.com/Explorew/firetv-home/releases/latest/download/firetv-home.apk
 
    然后在 FireTV Home → 设置 → 「主页接管服务」按确认键开启。
 
+   如果按了还是"未开启"，可以直接用电脑开启（不依赖上面的授权）：
+
+   ```
+   adb shell settings put secure enabled_accessibility_services io.github.explorew.firetvhome/io.github.explorew.firetvhome.redirect.HomeRedirectService
+   adb shell settings put secure accessibility_enabled 1
+   ```
+
 3. 自动更新需要允许安装未知应用：设置 → 我的 Fire TV → 开发者选项 → 安装未知应用 → 打开 FireTV Home。
 
 需要临时用亚马逊主页时：设置 → 「暂时回到亚马逊主页」（5 分钟内不接管）。

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Star
+import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,6 +70,7 @@ import kotlinx.coroutines.awaitCancellation
 @Immutable
 data class SettingsUi(
     val serviceEnabled: Boolean,
+    val serviceRunning: Boolean,
     val canSelfEnable: Boolean,
     val redirectOn: Boolean,
     val clients: List<EmbyClientApp>,
@@ -76,6 +78,7 @@ data class SettingsUi(
     val crash: String?,
     val events: List<String>,
     val adbCommand: String,
+    val adbEnableCommand: String = "",
 )
 
 interface SettingsActions {
@@ -116,6 +119,7 @@ fun SettingsRoute(
     val ui = remember(tick, events) {
         SettingsUi(
             serviceEnabled = RedirectControl.isServiceEnabled(context),
+            serviceRunning = RedirectControl.isServiceRunning(context),
             canSelfEnable = RedirectControl.canSelfEnable(context),
             redirectOn = prefs.redirectEnabled,
             clients = EmbyLauncher.detectClients(context),
@@ -123,6 +127,7 @@ fun SettingsRoute(
             crash = Diagnostics.lastCrash(context),
             events = events,
             adbCommand = RedirectControl.adbGrantCommand(context),
+            adbEnableCommand = RedirectControl.adbEnableCommand(context),
         )
     }
     val actions = remember(vm) {
@@ -138,15 +143,22 @@ fun SettingsRoute(
             }
 
             override fun enableRedirect(): String? {
-                val result = when {
-                    RedirectControl.isServiceEnabled(context) -> null
-                    RedirectControl.canSelfEnable(context) ->
-                        if (RedirectControl.selfEnable(context)) null else "开启失败，请看下方诊断信息。"
-                    RedirectControl.openAccessibilitySettings(context) -> null
-                    else -> "这台电视没有无障碍设置页面。请在电脑上运行：" + RedirectControl.adbGrantCommand(context)
+                val message = when {
+                    RedirectControl.isServiceEnabled(context) -> "已经是开启状态了"
+                    RedirectControl.canSelfEnable(context) -> when (val r = RedirectControl.selfEnable(context)) {
+                        RedirectControl.EnableResult.Enabled -> "已开启。按一下遥控器 Home 键试试"
+                        RedirectControl.EnableResult.NoPermission -> "还没授权，请先运行：" + RedirectControl.adbGrantCommand(context)
+                        is RedirectControl.EnableResult.Rejected ->
+                            "系统没有接受（${r.reason}）。可以改在电脑上运行：" + RedirectControl.adbEnableCommand(context)
+                    }
+                    // Fire OS's own accessibility page is blank or missing, so only other TVs get sent there.
+                    !RedirectControl.isAmazonDevice && RedirectControl.openAccessibilitySettings(context) ->
+                        "在系统的无障碍设置里打开「FireTV Home 主页接管」"
+                    else -> "还没授权。在电脑上运行一次：" + RedirectControl.adbGrantCommand(context) + "，再回来按确认键"
                 }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 tick++
-                return result
+                return message
             }
 
             override fun toggleRedirect() {
@@ -277,12 +289,18 @@ fun SettingsScreen(
                     SettingRow(
                         title = "主页接管服务",
                         icon = Icons.Outlined.Home,
-                        value = if (ui.serviceEnabled) "● 已开启" else "● 未开启",
+                        value = when {
+                            ui.serviceEnabled && ui.serviceRunning -> "● 运行中"
+                            ui.serviceEnabled -> "● 已开启"
+                            ui.canSelfEnable -> "● 未开启"
+                            else -> "● 未授权"
+                        },
                         valueColor = if (ui.serviceEnabled) Palette.Success else Palette.Warning,
                         description = redirectHelp ?: when {
-                            ui.serviceEnabled -> "按遥控器 Home 键会回到这里"
-                            ui.canSelfEnable -> "按确认键开启"
-                            else -> "需要先在电脑上运行一次：${ui.adbCommand}，然后回来按确认键"
+                            ui.serviceEnabled && ui.serviceRunning -> "按遥控器 Home 键会回到这里"
+                            ui.serviceEnabled -> "已开启，但系统还没启动它。等几秒，或者重启一次电视"
+                            ui.canSelfEnable -> "已授权，按确认键开启"
+                            else -> "还没授权（只需一次）：在电脑上运行 ${ui.adbCommand}，然后回来按确认键"
                         },
                         onClick = { redirectHelp = actions.enableRedirect() },
                     )

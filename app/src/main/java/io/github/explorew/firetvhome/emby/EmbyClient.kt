@@ -119,6 +119,80 @@ class EmbyClient(
         return decode<List<EmbyItem>>(body)
     }
 
+    // ---- search ---------------------------------------------------------------------
+
+    /**
+     * Every movie and show (names, years, poster tags only) for the on-device search
+     * index. Paged, and called at most once a day, to stay light on a shared server.
+     */
+    suspend fun allTitles(pageSize: Int = 4000, max: Int = 60_000): List<EmbyItem> {
+        val out = ArrayList<EmbyItem>()
+        var start = 0
+        while (out.size < max) {
+            val page = items(
+                "/emby/Users/$userId/Items",
+                mapOf(
+                    "Recursive" to "true",
+                    "IncludeItemTypes" to "Movie,Series",
+                    "Fields" to "ProductionYear",
+                    "EnableImageTypes" to "Primary",
+                    "ImageTypeLimit" to "1",
+                    "EnableUserData" to "false",
+                    "SortBy" to "SortName",
+                    "StartIndex" to "$start",
+                    "Limit" to "$pageSize",
+                ),
+            )
+            out += page
+            if (page.size < pageSize) break
+            start += pageSize
+        }
+        return out
+    }
+
+    /** Server-side full-text search: used for Chinese text typed on the phone. */
+    suspend fun searchTitles(term: String, limit: Int = 40): List<EmbyItem> = items(
+        "/emby/Users/$userId/Items",
+        listFields + mapOf(
+            "SearchTerm" to term,
+            "Recursive" to "true",
+            "IncludeItemTypes" to "Movie,Series",
+            "Limit" to "$limit",
+        ),
+    )
+
+    suspend fun searchPeople(term: String, limit: Int = 12): List<EmbyItem> = items(
+        "/emby/Persons",
+        mapOf(
+            "SearchTerm" to term,
+            "UserId" to userId,
+            "Limit" to "$limit",
+            "EnableImageTypes" to "Primary",
+            "ImageTypeLimit" to "1",
+        ),
+    )
+
+    /** A person's movies and shows in this library, newest first. */
+    suspend fun titlesWithPerson(personId: String, limit: Int = 80): List<EmbyItem> = items(
+        "/emby/Users/$userId/Items",
+        listFields + mapOf(
+            "PersonIds" to personId,
+            "Recursive" to "true",
+            "IncludeItemTypes" to "Movie,Series",
+            "SortBy" to "ProductionYear,SortName",
+            "SortOrder" to "Descending",
+            "Limit" to "$limit",
+        ),
+    )
+
+    /** Full details (overview, user data…) for items first found in the local index. */
+    suspend fun itemsByIds(ids: List<String>): List<EmbyItem> {
+        if (ids.isEmpty()) return emptyList()
+        val found = items("/emby/Users/$userId/Items", listFields + mapOf("Ids" to ids.joinToString(",")))
+        val byId = found.associateBy { it.id }
+        return ids.mapNotNull { byId[it] }
+    }
+
     /** The user's Emby favourites (shared with every other Emby app). */
     suspend fun favorites(limit: Int = 40): List<EmbyItem> = items(
         "/emby/Users/$userId/Items",

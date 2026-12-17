@@ -1,10 +1,13 @@
 package io.github.explorew.firetvhome.redirect
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
+import android.view.accessibility.AccessibilityManager
 import android.provider.Settings
 import io.github.explorew.firetvhome.core.HomeWindowMatcher
 import io.github.explorew.firetvhome.data.AppsRepository
@@ -19,6 +22,28 @@ object RedirectControl {
     fun adbGrantCommand(context: Context) =
         "adb shell pm grant ${context.packageName} ${Manifest.permission.WRITE_SECURE_SETTINGS}"
 
+    /** Direct alternative that doesn't depend on the app's permission at all. */
+    fun adbEnableCommand(context: Context) =
+        "adb shell settings put secure enabled_accessibility_services ${component(context).flattenToString()}"
+
+    val isAmazonDevice: Boolean get() = Build.MANUFACTURER.equals("Amazon", ignoreCase = true)
+
+    /** True when the system has actually bound the service (not just listed it). */
+    fun isServiceRunning(context: Context): Boolean {
+        val manager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager ?: return false
+        val me = component(context)
+        return manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).any {
+            val info = it.resolveInfo?.serviceInfo
+            info != null && info.packageName == me.packageName && info.name == me.className
+        }
+    }
+
+    sealed interface EnableResult {
+        data object Enabled : EnableResult
+        data object NoPermission : EnableResult
+        data class Rejected(val reason: String) : EnableResult
+    }
+
     fun isServiceEnabled(context: Context): Boolean {
         val enabled = Settings.Secure.getString(
             context.contentResolver,
@@ -31,9 +56,12 @@ object RedirectControl {
     fun canSelfEnable(context: Context): Boolean =
         context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
 
-    /** Turns the service on without the (often hidden) accessibility settings page. */
-    fun selfEnable(context: Context): Boolean {
-        if (!canSelfEnable(context)) return false
+    /**
+     * Turns the service on without the accessibility settings page (blank or missing on
+     * most Fire OS builds), then reads the setting back to confirm the system kept it.
+     */
+    fun selfEnable(context: Context): EnableResult {
+        if (!canSelfEnable(context)) return EnableResult.NoPermission
         return try {
             val resolver = context.contentResolver
             val me = component(context).flattenToString()
@@ -42,11 +70,16 @@ object RedirectControl {
             if (services.none { ComponentName.unflattenFromString(it) == component(context) }) services += me
             Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, services.joinToString(":"))
             Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
-            Diagnostics.log("已开启主页接管服务")
-            true
+            if (isServiceEnabled(context)) {
+                Diagnostics.log("已开启主页接管服务")
+                EnableResult.Enabled
+            } else {
+                Diagnostics.log("开启主页接管：写入后读回不一致")
+                EnableResult.Rejected("系统没有保存这个设置")
+            }
         } catch (e: SecurityException) {
             Diagnostics.log("开启主页接管失败：${e.message}")
-            false
+            EnableResult.Rejected(e.message ?: "没有权限")
         }
     }
 

@@ -14,3 +14,8 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
+
+# pinyin4j loads its tables as Java resources and uses a little reflection.
+-keep class net.sourceforge.pinyin4j.** { *; }
+-dontwarn net.sourceforge.pinyin4j.**
+-dontwarn com.hp.hpl.sparta.**
