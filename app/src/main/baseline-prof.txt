@@ -1,0 +1,5 @@
+# Compiled ahead of time on first launch (via androidx.profileinstaller), so the home
+# screen doesn't run interpreted/JIT code while the user scrolls. Compose and the other
+# libraries ship their own rules; these cover the app itself.
+HSPLio/github/explorew/firetvhome/**->**(**)**
+Lio/github/explorew/firetvhome/**;

@@ -10,6 +10,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import io.github.explorew.firetvhome.redirect.HomeRedirectService
+import io.github.explorew.firetvhome.redirect.RedirectControl
+import kotlinx.coroutines.launch
 import io.github.explorew.firetvhome.ui.AppRoot
 import io.github.explorew.firetvhome.ui.FireTvHomeTheme
 
@@ -50,6 +54,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vm.onResume()
+        HomeRedirectService.onHomeShown()
+        lifecycleScope.launch { RedirectControl.rearm(applicationContext, "回到主页") }
     }
 
     override fun onDestroy() {

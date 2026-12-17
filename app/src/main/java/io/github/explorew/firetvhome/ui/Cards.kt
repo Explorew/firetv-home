@@ -36,7 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -79,8 +78,9 @@ private val cardShape = RoundedCornerShape(CardSizes.Corner)
 
 /**
  * The single focusable tile used everywhere. Focus is drawn by us (lift, white
- * outline, soft shadow, z-order above neighbours) so it looks identical in the
- * app and in the screenshot tests.
+ * outline, z-order above neighbours) so it looks identical in the app and in the
+ * screenshot tests. No elevation shadow: re-rendering it every frame of the lift
+ * animation is what made focus moves stutter on TV GPUs.
  */
 @Composable
 fun TvCard(
@@ -110,7 +110,6 @@ fun TvCard(
                 scaleX = scale
                 scaleY = scale
             }
-            .shadow(if (focused) 22.dp else 0.dp, shape, clip = false)
             .border(
                 width = if (focused) 3.dp else 1.dp,
                 color = if (focused) Palette.FocusBorder else Color.White.copy(alpha = 0.06f),

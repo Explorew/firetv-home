@@ -53,6 +53,11 @@ class Prefs(context: Context) {
         get() = sp.getLong("redirect_paused_until", 0L)
         set(value) = sp.edit().putLong("redirect_paused_until", value).apply()
 
+    /** Boot (minutes since epoch at boot) for which Home was already taken over. */
+    var bootLaunchedFor: Long
+        get() = sp.getLong("boot_launched_for", 0L)
+        set(value) = sp.edit().putLong("boot_launched_for", value).apply()
+
     /** Wall-clock millis of the last uncaught crash; written synchronously. */
     var lastCrashAt: Long
         get() = sp.getLong("last_crash_at", 0L)

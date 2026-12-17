@@ -1,8 +1,17 @@
 package io.github.explorew.firetvhome.redirect
 
 import android.accessibilityservice.AccessibilityService
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import io.github.explorew.firetvhome.MainActivity
 import io.github.explorew.firetvhome.core.HomeWindowMatcher
@@ -10,19 +19,29 @@ import io.github.explorew.firetvhome.data.Diagnostics
 import io.github.explorew.firetvhome.data.Prefs
 
 /**
- * Fire OS will not let a third-party app become the Home app, so this service
- * watches for Amazon's home screen coming to the front and immediately brings
- * FireTV Home back on top. It receives only window-state events from Amazon's
- * launcher package (see res/xml/home_redirect_service.xml) and does no polling.
+ * Fire OS will not let a third-party app become the Home app, so this service watches for
+ * Amazon's home screen coming to the front and immediately brings FireTV Home back on top.
+ * It receives only window-state events from Amazon's launcher package (see
+ * res/xml/home_redirect_service.xml), never reads screen content and does no polling.
+ *
+ * On Android 10+ an app may only bring itself to the front while it has a visible window,
+ * so the service first lays a plain cover over Amazon's home (an accessibility overlay,
+ * which needs no extra permission). That also hides Amazon's home screen during the switch.
+ * The cover goes away as soon as FireTV Home is showing, or after a short timeout.
  */
 class HomeRedirectService : AccessibilityService() {
     private lateinit var prefs: Prefs
+    private val main = Handler(Looper.getMainLooper())
     private var lastLaunchAt = 0L
+    private var cover: View? = null
+    private val removeCover = Runnable { hideCover() }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         prefs = Prefs(this)
+        instance = this
         Diagnostics.log("主页接管服务已启动")
+        launchAfterBootIfNeeded()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -40,25 +59,129 @@ class HomeRedirectService : AccessibilityService() {
             Diagnostics.log("刚发生过崩溃，暂停接管")
             return
         }
-
         val now = SystemClock.elapsedRealtime()
         if (now - lastLaunchAt < DEBOUNCE_MS) return
         lastLaunchAt = now
-        try {
-            startActivity(
-                Intent(this, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                    .putExtra(MainActivity.EXTRA_FROM_HOME_BUTTON, true),
+        bringBack("Home 键")
+    }
+
+    /** Fire TV shows Amazon's home after a cold boot; take over once per boot. */
+    private fun launchAfterBootIfNeeded() {
+        if (!prefs.redirectEnabled) return
+        val uptime = SystemClock.elapsedRealtime()
+        if (uptime > BOOT_WINDOW_MS) return
+        val bootId = (System.currentTimeMillis() - uptime) / 60_000
+        if (prefs.bootLaunchedFor == bootId) return
+        prefs.bootLaunchedFor = bootId
+        main.postDelayed({ bringBack("开机") }, 1_500)
+    }
+
+    private fun bringBack(reason: String) {
+        val intent = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            .putExtra(MainActivity.EXTRA_FROM_HOME_BUTTON, true)
+        if (Build.VERSION.SDK_INT >= 29) {
+            val shown = showCover()
+            start(intent, reason)
+            // Retry once the cover has been drawn: from then on the app counts as visible.
+            if (shown) main.postDelayed({ if (cover != null) start(intent, "$reason·重试") }, 140)
+        } else {
+            // Android 9 and older hold direct launches for 5 s after Home; a launch that
+            // AlarmManager delivers is not held (see RedirectControl.prepareLaunchPath).
+            val alarm = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            val pending = PendingIntent.getActivity(
+                this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
+            if (alarm != null) {
+                // Due immediately; with min_futurity=0 an inexact alarm fires at once too.
+                alarm.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime(), pending)
+                Diagnostics.log("切回主页（$reason）")
+            } else {
+                start(intent, reason)
+            }
+        }
+    }
+
+    private fun start(intent: Intent, reason: String) {
+        try {
+            startActivity(intent)
+            Diagnostics.log("切回主页（$reason）")
         } catch (e: RuntimeException) {
             Diagnostics.log("切回主页失败：${e.message}")
         }
     }
 
+    private fun showCover(): Boolean {
+        if (cover != null) {
+            main.removeCallbacks(removeCover)
+            main.postDelayed(removeCover, COVER_TIMEOUT_MS)
+            return true
+        }
+        val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return false
+        val view = View(this).apply { setBackgroundColor(COVER_COLOR) }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.OPAQUE,
+        )
+        return try {
+            wm.addView(view, params)
+            cover = view
+            main.postDelayed(removeCover, COVER_TIMEOUT_MS)
+            true
+        } catch (e: RuntimeException) {
+            Diagnostics.log("无法显示过渡遮罩：${e.message}")
+            false
+        }
+    }
+
+    private fun hideCover() {
+        main.removeCallbacks(removeCover)
+        val view = cover ?: return
+        cover = null
+        val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        runCatching { wm.removeView(view) }
+    }
+
     override fun onInterrupt() = Unit
 
-    private companion object {
-        const val DEBOUNCE_MS = 600L
-        const val CRASH_COOLDOWN_MS = 2 * 60 * 1000L
+    override fun onUnbind(intent: Intent?): Boolean {
+        release()
+        Diagnostics.log("主页接管服务被系统停止")
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        release()
+        super.onDestroy()
+    }
+
+    private fun release() {
+        hideCover()
+        main.removeCallbacksAndMessages(null)
+        if (instance === this) instance = null
+    }
+
+    companion object {
+        private const val DEBOUNCE_MS = 600L
+        private const val CRASH_COOLDOWN_MS = 2 * 60 * 1000L
+        private const val COVER_TIMEOUT_MS = 2_500L
+        private const val BOOT_WINDOW_MS = 4 * 60 * 1000L
+        private const val COVER_COLOR = 0xFF0B0D12.toInt()
+
+        @Volatile private var instance: HomeRedirectService? = null
+
+        val isConnected: Boolean get() = instance != null
+
+        /** Called when FireTV Home is on screen: lift the cover once our first frame is up. */
+        fun onHomeShown() {
+            val service = instance ?: return
+            service.main.postDelayed({ service.hideCover() }, 90)
+        }
     }
 }

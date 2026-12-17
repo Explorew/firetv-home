@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,7 +65,8 @@ import io.github.explorew.firetvhome.data.Prefs
 import io.github.explorew.firetvhome.emby.EmbyClientApp
 import io.github.explorew.firetvhome.emby.EmbyLauncher
 import io.github.explorew.firetvhome.redirect.RedirectControl
-import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Everything the settings page shows that comes from the system rather than [HomeState]. */
 @Immutable
@@ -77,8 +79,13 @@ data class SettingsUi(
     val chosenClient: String?,
     val crash: String?,
     val events: List<String>,
+    /** One line that grants everything this TV needs over ADB. */
     val adbCommand: String,
-    val adbEnableCommand: String = "",
+    /** Android 13+ restricted settings still block the service. */
+    val restricted: Boolean = false,
+    val restrictedCommand: String = "",
+    val systemLabel: String = "",
+    val enabling: Boolean = false,
 )
 
 interface SettingsActions {
@@ -86,8 +93,8 @@ interface SettingsActions {
     fun refreshRecommendations()
     fun cycleClient()
 
-    /** Tries to switch the Home redirect on; returns a hint for the user if that needs ADB. */
-    fun enableRedirect(): String?
+    /** Tries to switch the Home redirect on; the outcome shows up as a toast and in [SettingsUi]. */
+    fun enableRedirect()
     fun toggleRedirect()
     fun openAmazonHome()
     fun setBackdrops(on: Boolean)
@@ -109,25 +116,35 @@ fun SettingsRoute(
     val prefs = remember { Prefs(context) }
     var tick by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
+    // Re-read the system state while visible: the service can start (or be revoked) a few
+    // seconds after it is switched on, and the user may run ADB commands meanwhile.
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            tick++
-            awaitCancellation()
+            while (true) {
+                tick++
+                delay(1_500)
+            }
         }
     }
+    val scope = rememberCoroutineScope()
+    var enabling by remember { mutableStateOf(false) }
     val events by Diagnostics.events.collectAsState()
-    val ui = remember(tick, events) {
+    val clients = remember(tick / 20) { EmbyLauncher.detectClients(context) }
+    val ui = remember(tick, events, enabling, clients) {
         SettingsUi(
             serviceEnabled = RedirectControl.isServiceEnabled(context),
             serviceRunning = RedirectControl.isServiceRunning(context),
             canSelfEnable = RedirectControl.canSelfEnable(context),
             redirectOn = prefs.redirectEnabled,
-            clients = EmbyLauncher.detectClients(context),
+            clients = clients,
             chosenClient = prefs.embyClientPackage,
             crash = Diagnostics.lastCrash(context),
             events = events,
-            adbCommand = RedirectControl.adbGrantCommand(context),
-            adbEnableCommand = RedirectControl.adbEnableCommand(context),
+            adbCommand = RedirectControl.adbSetupCommand(context),
+            restricted = RedirectControl.isRestricted(context),
+            restrictedCommand = RedirectControl.adbRestrictedCommand(context),
+            systemLabel = RedirectControl.systemLabel,
+            enabling = enabling,
         )
     }
     val actions = remember(vm) {
@@ -142,23 +159,29 @@ fun SettingsRoute(
                 tick++
             }
 
-            override fun enableRedirect(): String? {
-                val message = when {
-                    RedirectControl.isServiceEnabled(context) -> "已经是开启状态了"
-                    RedirectControl.canSelfEnable(context) -> when (val r = RedirectControl.selfEnable(context)) {
-                        RedirectControl.EnableResult.Enabled -> "已开启。按一下遥控器 Home 键试试"
-                        RedirectControl.EnableResult.NoPermission -> "还没授权，请先运行：" + RedirectControl.adbGrantCommand(context)
-                        is RedirectControl.EnableResult.Rejected ->
-                            "系统没有接受（${r.reason}）。可以改在电脑上运行：" + RedirectControl.adbEnableCommand(context)
+            override fun enableRedirect() {
+                if (enabling) return
+                if (!RedirectControl.canSelfEnable(context)) {
+                    if (!RedirectControl.isAmazonDevice && RedirectControl.openAccessibilitySettings(context)) {
+                        Toast.makeText(context, "在系统的无障碍设置里打开「FireTV Home 主页接管」", Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(context, "还没授权：先在电脑上运行设置页里那一行命令", Toast.LENGTH_LONG).show()
                     }
-                    // Fire OS's own accessibility page is blank or missing, so only other TVs get sent there.
-                    !RedirectControl.isAmazonDevice && RedirectControl.openAccessibilitySettings(context) ->
-                        "在系统的无障碍设置里打开「FireTV Home 主页接管」"
-                    else -> "还没授权。在电脑上运行一次：" + RedirectControl.adbGrantCommand(context) + "，再回来按确认键"
+                    return
                 }
-                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-                tick++
-                return message
+                enabling = true
+                scope.launch {
+                    val message = when (val result = RedirectControl.enable(context)) {
+                        RedirectControl.EnableResult.Running -> "已开启并在运行。按一下遥控器 Home 键试试"
+                        RedirectControl.EnableResult.Pending -> "已开启，系统还没启动它。等几秒再看状态"
+                        RedirectControl.EnableResult.NoPermission -> "还没授权：先在电脑上运行设置页里那一行命令"
+                        RedirectControl.EnableResult.Restricted -> "被系统的“受限设置”拦下了，需要在电脑上多运行一条命令（见设置页）"
+                        is RedirectControl.EnableResult.Rejected -> "系统没有接受：${result.reason}"
+                    }
+                    enabling = false
+                    tick++
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                }
             }
 
             override fun toggleRedirect() {
@@ -193,7 +216,6 @@ fun SettingsScreen(
 ) {
     SafeBackHandler { onBack() }
     var confirmLogout by remember { mutableStateOf(false) }
-    var redirectHelp by remember { mutableStateOf<String?>(null) }
     var showDiagnostics by remember { mutableStateOf(false) }
     var recMessage by remember { mutableStateOf<String?>(null) }
     val firstFocus = remember { FocusRequester() }
@@ -286,23 +308,15 @@ fun SettingsScreen(
                 // ---- Home button -------------------------------------------------------------
                 item { Header("主页接管") }
                 item {
+                    val status = takeoverStatus(ui)
                     SettingRow(
                         title = "主页接管服务",
                         icon = Icons.Outlined.Home,
-                        value = when {
-                            ui.serviceEnabled && ui.serviceRunning -> "● 运行中"
-                            ui.serviceEnabled -> "● 已开启"
-                            ui.canSelfEnable -> "● 未开启"
-                            else -> "● 未授权"
-                        },
-                        valueColor = if (ui.serviceEnabled) Palette.Success else Palette.Warning,
-                        description = redirectHelp ?: when {
-                            ui.serviceEnabled && ui.serviceRunning -> "按遥控器 Home 键会回到这里"
-                            ui.serviceEnabled -> "已开启，但系统还没启动它。等几秒，或者重启一次电视"
-                            ui.canSelfEnable -> "已授权，按确认键开启"
-                            else -> "还没授权（只需一次）：在电脑上运行 ${ui.adbCommand}，然后回来按确认键"
-                        },
-                        onClick = { redirectHelp = actions.enableRedirect() },
+                        value = status.label,
+                        valueColor = status.color,
+                        description = status.help,
+                        onClick = actions::enableRedirect,
+                        previewKey = "setting:takeover",
                     )
                 }
                 item {
@@ -364,6 +378,13 @@ fun SettingsScreen(
                         icon = Icons.Outlined.Build,
                         description = if (showDiagnostics) {
                             buildString {
+                                append(ui.systemLabel).append('\n')
+                                append("无障碍：")
+                                append(if (ui.serviceEnabled) "已列入" else "未列入")
+                                append(if (ui.serviceRunning) " · 已运行" else " · 未运行")
+                                append(if (ui.canSelfEnable) " · 有写设置权限" else " · 无写设置权限")
+                                append(if (ui.restricted) " · 受限设置未允许" else "")
+                                append("\n\n")
                                 ui.crash?.let { append("上次崩溃：\n").append(it.lines().take(8).joinToString("\n")).append("\n\n") }
                                 append(if (ui.events.isEmpty()) "暂无事件" else ui.events.take(15).joinToString("\n"))
                             }
@@ -382,6 +403,25 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+private data class TakeoverStatus(val label: String, val color: androidx.compose.ui.graphics.Color, val help: String)
+
+private fun takeoverStatus(ui: SettingsUi): TakeoverStatus = when {
+    ui.enabling -> TakeoverStatus("● 正在开启…", Palette.Accent, "正在等系统启动服务，最多几秒钟")
+    ui.serviceRunning -> TakeoverStatus("● 运行中", Palette.Success, "按遥控器 Home 键会回到这里")
+    !ui.canSelfEnable -> TakeoverStatus(
+        "● 未授权",
+        Palette.Warning,
+        "只需一次：电脑连上电视后运行\n${ui.adbCommand}\n然后回来按确认键",
+    )
+    ui.restricted -> TakeoverStatus(
+        "● 被系统限制",
+        Palette.Warning,
+        "这台电视会拦下自己安装的应用的无障碍服务。在电脑上运行\n${ui.restrictedCommand}\n然后回来按确认键",
+    )
+    ui.serviceEnabled -> TakeoverStatus("● 等待启动", Palette.Accent, "系统还没启动它。按确认键重试，或者重启一次电视")
+    else -> TakeoverStatus("● 未开启", Palette.Warning, "按确认键开启")
 }
 
 @Composable

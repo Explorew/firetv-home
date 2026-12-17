@@ -120,8 +120,14 @@ class WalkthroughTest {
     }
 
     @Test
-    fun settings10HomeButton() = snap("10_settings_home_button", focus = "setting:主页接管服务", scroll = 6) {
-        SettingsScreen(library, settingsUi, NoSettings, {}, {}, {})
+    fun settings10HomeButton() = snap("10_settings_home_button", focus = "setting:takeover", scroll = 6) {
+        val restricted = settingsUi.copy(
+            serviceEnabled = false,
+            serviceRunning = false,
+            restricted = true,
+            restrictedCommand = "adb shell appops set io.github.explorew.firetvhome ACCESS_RESTRICTED_SETTINGS allow",
+        )
+        SettingsScreen(library, restricted, NoSettings, {}, {}, {})
     }
 
     @Test
@@ -260,7 +266,7 @@ class WalkthroughTest {
         override fun logout() = Unit
         override fun refreshRecommendations() = Unit
         override fun cycleClient() = Unit
-        override fun enableRedirect(): String? = null
+        override fun enableRedirect() = Unit
         override fun toggleRedirect() = Unit
         override fun openAmazonHome() = Unit
         override fun setBackdrops(on: Boolean) = Unit
@@ -408,7 +414,8 @@ class WalkthroughTest {
             chosenClient = null,
             crash = null,
             events = emptyList(),
-            adbCommand = "adb shell pm grant io.github.explorew.firetvhome android.permission.WRITE_SECURE_SETTINGS",
+            adbCommand = "adb shell \"pm grant io.github.explorew.firetvhome android.permission.WRITE_SECURE_SETTINGS; appops set io.github.explorew.firetvhome ACCESS_RESTRICTED_SETTINGS allow\"",
+            systemLabel = "AFTCHE92D8 · Fire OS 14 · Android 14 (API 34)",
         )
     }
 }

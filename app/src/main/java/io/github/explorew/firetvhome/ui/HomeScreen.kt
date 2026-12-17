@@ -102,6 +102,15 @@ import io.github.explorew.firetvhome.RowKind
 import io.github.explorew.firetvhome.data.AppEntry
 import io.github.explorew.firetvhome.emby.EmbyItem
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.focus.onFocusChanged
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -147,7 +156,10 @@ fun HomeScreen(
     SafeBackHandler(enabled = true) { }
 
     val previewFocus = LocalPreviewFocus.current
-    var focused by remember { mutableStateOf(previewSpotlight(previewFocus, state)) }
+    // Written by every card on focus but never read during composition: moving through a
+    // row must not recompose the whole screen. The debounced copy below drives the UI.
+    val focusedState = remember { mutableStateOf(previewSpotlight(previewFocus, state)) }
+    var focused by focusedState
     var userMoved by remember { mutableStateOf(false) }
     val firstFocus = remember { FocusRequester() }
     val previewMenuKey = LocalPreviewMenu.current
@@ -169,9 +181,15 @@ fun HomeScreen(
         else -> Spotlight.Message("片库里还没有内容", "在 Emby 里看点什么，这里就会出现推荐。")
     }
     // Debounced so fast scrolling doesn't thrash text and artwork.
-    val spotlight by produceState(initialValue = focused ?: fallbackSpotlight, focused, fallbackSpotlight) {
-        delay(110)
-        value = focused ?: fallbackSpotlight
+    val latestFallback by rememberUpdatedState(fallbackSpotlight)
+    val initialSpotlight = remember { Snapshot.withoutReadObservation { focusedState.value } ?: fallbackSpotlight }
+    val spotlight by produceState(initialValue = initialSpotlight) {
+        snapshotFlow { focusedState.value ?: latestFallback }
+            .distinctUntilChanged()
+            .collectLatest {
+                delay(110)
+                value = it
+            }
     }
     val spotlightItem = (spotlight as? Spotlight.Media)?.item
     val backdropUrl by produceState(
@@ -222,8 +240,16 @@ fun HomeScreen(
                 false
             },
     ) {
-        AmbientBackground(ambient, Modifier.fillMaxSize())
-        Backdrop(url = backdropUrl, modifier = Modifier.fillMaxSize())
+        // Glow and backdrop live in one cached layer: it is redrawn only while they change,
+        // so focus animations above it cost a single full-screen copy instead of four fills.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen),
+        ) {
+            AmbientBackground(ambient, Modifier.fillMaxSize())
+            Backdrop(url = backdropUrl, modifier = Modifier.fillMaxSize())
+        }
 
         Column(Modifier.fillMaxSize()) {
             TopBar(state, actions, onOpenSettings, onOpenSearch)
@@ -235,18 +261,29 @@ fun HomeScreen(
                     .height(198.dp)
                     .fillMaxWidth(0.56f),
             )
-            CompositionLocalProvider(LocalBringIntoViewSpec provides rememberPinnedScrollSpec(pin = 50.dp)) {
+            // Rows never scroll themselves into view; a row that gains focus snaps its top to
+            // the top of the list instead, so the row above is always fully out of sight.
+            val listState = rememberLazyListState(initialFirstVisibleItemIndex = LocalPreviewScroll.current)
+            val listScope = rememberCoroutineScope()
+            val alignRow: (Int) -> Modifier = { index ->
+                Modifier.onFocusChanged { focusState ->
+                    if (focusState.hasFocus) listScope.launch { listState.animateScrollToItem(index) }
+                }
+            }
+            CompositionLocalProvider(LocalBringIntoViewSpec provides NoBringIntoView) {
             LazyColumn(
-                state = rememberLazyListState(initialFirstVisibleItemIndex = LocalPreviewScroll.current),
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
                 contentPadding = PaddingValues(top = 6.dp, bottom = 140.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
+                var rowIndex = 0
                 if (!state.loggedIn) {
+                    val index = rowIndex++
                     item(key = "start") {
-                        CardRow(title = "开始使用") {
+                        CardRow(title = "开始使用", modifier = alignRow(index)) {
                             item {
                                 ActionCard(
                                     title = "手机扫码登录 Emby",
@@ -272,9 +309,10 @@ fun HomeScreen(
                         }
                     }
                 } else if (state.rows.isEmpty()) {
+                    val index = rowIndex++
                     item(key = "status") {
                         if (state.rowsError != null && !state.loadingRows) {
-                            CardRow(title = "Emby") {
+                            CardRow(title = "Emby", modifier = alignRow(index)) {
                                 item {
                                     ActionCard(
                                         title = "重新加载",
@@ -312,11 +350,13 @@ fun HomeScreen(
                     }
                 }
 
-                state.rows.forEachIndexed { rowIndex, row ->
+                state.rows.forEachIndexed { position, row ->
+                    val index = rowIndex++
                     item(key = "row-${row.kind}") {
                         MediaRowView(
                             row = row,
-                            firstItemModifier = if (rowIndex == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                            modifier = alignRow(index),
+                            firstItemModifier = if (position == 0) Modifier.focusRequester(firstFocus) else Modifier,
                             imageUrl = { item ->
                                 if (row.kind.isWide) actions.thumbUrl(item, widePx) else actions.posterUrl(item, posterPx)
                             },
@@ -327,8 +367,10 @@ fun HomeScreen(
                     }
                 }
 
+                val appsIndex = rowIndex
                 item(key = "apps") {
                     AppsRow(
+                        modifier = alignRow(appsIndex),
                         apps = state.apps,
                         appsLoaded = state.appsLoaded,
                         firstItemModifier = if (firstRowKey == "apps") Modifier.focusRequester(firstFocus) else Modifier,
@@ -475,6 +517,12 @@ internal fun Modifier.menuKey(onMenu: () -> Unit): Modifier = onPreviewKeyEvent 
     }
 }
 
+/** For the vertical list: rows are aligned explicitly when they gain focus. */
+@OptIn(ExperimentalFoundationApi::class)
+private val NoBringIntoView = object : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
+}
+
 // ---- rows ---------------------------------------------------------------------------------
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
@@ -482,9 +530,10 @@ internal fun Modifier.menuKey(onMenu: () -> Unit): Modifier = onPreviewKeyEvent 
 private fun CardRow(
     title: String,
     subtitle: String? = null,
+    modifier: Modifier = Modifier,
     content: LazyListScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth()) {
+    Column(modifier.fillMaxWidth()) {
         RowHeader(title, subtitle, Modifier.padding(start = ScreenPadding, end = ScreenPadding, bottom = 8.dp))
         CompositionLocalProvider(
             LocalBringIntoViewSpec provides rememberEdgeScrollSpec(lead = ScreenPadding, trail = ScreenPadding + 64.dp),
@@ -505,13 +554,14 @@ private fun CardRow(
 @Composable
 private fun MediaRowView(
     row: MediaRow,
+    modifier: Modifier,
     firstItemModifier: Modifier,
     imageUrl: (EmbyItem) -> String?,
     onFocus: (EmbyItem) -> Unit,
     onClick: (EmbyItem) -> Unit,
     onMenu: (EmbyItem) -> Unit,
 ) {
-    CardRow(title = row.title, subtitle = row.subtitle) {
+    CardRow(title = row.title, subtitle = row.subtitle, modifier = modifier) {
         itemsIndexed(row.items, key = { _, item -> item.id }) { index, item ->
             val modifier = (if (index == 0) firstItemModifier else Modifier).menuKey { onMenu(item) }
             if (row.kind.isWide) {
@@ -546,6 +596,7 @@ private fun MediaRowView(
 
 @Composable
 private fun AppsRow(
+    modifier: Modifier,
     apps: List<AppEntry>,
     appsLoaded: Boolean,
     firstItemModifier: Modifier,
@@ -556,7 +607,7 @@ private fun AppsRow(
     onSystemSettings: () -> Unit,
     onSystemSettingsFocus: () -> Unit,
 ) {
-    CardRow(title = "应用", subtitle = "按住确认键：固定、应用信息、卸载") {
+    CardRow(title = "应用", subtitle = "按住确认键：固定、应用信息、卸载", modifier = modifier) {
         if (!appsLoaded) {
             items(6) { ShimmerCard(CardSizes.AppWidth, CardSizes.AppHeight) }
             return@CardRow

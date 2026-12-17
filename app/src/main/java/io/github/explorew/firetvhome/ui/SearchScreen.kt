@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -161,7 +163,8 @@ fun SearchScreen(
     }
 
     val firstKey = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { firstKey.requestFocus() } }
+    val inPreview = LocalPreviewFocus.current != null
+    LaunchedEffect(Unit) { if (!inPreview) runCatching { firstKey.requestFocus() } }
     LaunchedEffect(home) { home.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() } }
 
     val open: (EmbyItem) -> Unit = { item ->
@@ -276,7 +279,7 @@ private fun ModeTab(label: String, selected: Boolean, previewKey: String, onClic
 
 @Composable
 private fun InitialsKeyboard(actions: SearchActions, firstKey: FocusRequester) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         KEY_ROWS.forEachIndexed { rowIndex, row ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEachIndexed { index, char ->
@@ -358,8 +361,9 @@ private fun KeyCap(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    width: Dp = 48.dp,
-    height: Dp = 42.dp,
+    /** Null: as wide as the label needs. */
+    width: Dp? = 48.dp,
+    height: Dp = 38.dp,
     selected: Boolean = false,
     previewKey: String? = null,
 ) {
@@ -379,16 +383,23 @@ private fun KeyCap(
         onClick = onClick,
         modifier = modifier
             .zIndex(if (focused) 1f else 0f)
-            .size(width, height)
+            .then(if (width != null) Modifier.width(width) else Modifier.widthIn(min = 64.dp))
+            .height(height)
             .onFocusChanged { hasFocus = it.isFocused || it.hasFocus },
         shape = CardDefaults.shape(shape),
         scale = CardDefaults.scale(scale = 1f, focusedScale = 1.06f, pressedScale = 0.94f),
         border = CardDefaults.border(border = Border.None, focusedBorder = Border.None, pressedBorder = Border.None),
         colors = CardDefaults.colors(containerColor = background, focusedContainerColor = background, pressedContainerColor = background),
     ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .fillMaxHeight()
+                .then(if (width != null) Modifier.fillMaxWidth() else Modifier.padding(horizontal = 16.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
             Text(
                 text = label,
+                maxLines = 1,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = when {
                     focused -> Palette.Background
@@ -411,7 +422,7 @@ private fun EmptyState(state: SearchState, actions: SearchActions) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 state.recent.take(5).forEach { term ->
                     val shown = if (term.any { it.code > 0x2E80 }) term else term.uppercase()
-                    KeyCap(shown, onClick = { actions.setQuery(term) }, width = (40 + shown.length * 14).coerceAtMost(160).dp, height = 38.dp, previewKey = "recent:$term")
+                    KeyCap(shown, onClick = { actions.setQuery(term) }, width = null, height = 38.dp, previewKey = "recent:$term")
                 }
             }
             Spacer(Modifier.height(34.dp))
@@ -470,7 +481,7 @@ private fun Results(
         Spacer(Modifier.weight(1f))
         external.forEach { (label, go) ->
             Spacer(Modifier.width(8.dp))
-            KeyCap(label, onClick = go, width = 112.dp, height = 34.dp, previewKey = "ext:$label")
+            KeyCap(label, onClick = go, width = null, height = 34.dp, previewKey = "ext:$label")
         }
     }
     if (state.people.isNotEmpty()) {
@@ -511,7 +522,7 @@ private fun PersonResults(
             color = Palette.TextFaint,
         )
         Spacer(Modifier.weight(1f))
-        KeyCap("返回结果", onClick = actions::closePerson, width = 96.dp, height = 34.dp, previewKey = "person:back")
+        KeyCap("返回结果", onClick = actions::closePerson, width = null, height = 34.dp, previewKey = "person:back")
     }
     Spacer(Modifier.height(8.dp))
     ResultGrid(state.personTitles, home, posterPx, open, onMenu)

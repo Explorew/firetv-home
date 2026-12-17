@@ -29,21 +29,22 @@ https://github.com/Explorew/firetv-home/releases/latest/download/firetv-home.apk
 ## 第一次设置
 
 1. 打开 FireTV Home → 「手机扫码登录 Emby」，手机扫码填写服务器、用户名、密码。
-2. 开启 Home 键接管（Fire OS 一般隐藏了无障碍设置，需要一次 ADB 授权）：
+2. 开启 Home 键接管（Fire OS 隐藏了无障碍设置，需要一次 ADB 授权）：
 
    ```
    adb connect <电视IP>:5555
    adb shell pm grant io.github.explorew.firetvhome android.permission.WRITE_SECURE_SETTINGS
    ```
 
-   然后在 FireTV Home → 设置 → 「主页接管服务」按确认键开启。
-
-   如果按了还是"未开启"，可以直接用电脑开启（不依赖上面的授权）：
+   **Fire OS 14（Android 14，例如 2026 款 TCL QM64L）还要再加一条**，否则系统的“受限设置”会把自己安装的应用的无障碍服务当场撤销：
 
    ```
-   adb shell settings put secure enabled_accessibility_services io.github.explorew.firetvhome/io.github.explorew.firetvhome.redirect.HomeRedirectService
-   adb shell settings put secure accessibility_enabled 1
+   adb shell appops set io.github.explorew.firetvhome ACCESS_RESTRICTED_SETTINGS allow
    ```
+
+   然后在 FireTV Home → 设置 → 「主页接管服务」按确认键开启，显示「● 运行中」即可。设置页会按你的电视显示需要运行的那一行命令。
+
+   之后的应用更新、重启电视都会自动恢复接管，不用再操作；只有卸载重装才需要重新授权。
 
 3. 自动更新需要允许安装未知应用：设置 → 我的 Fire TV → 开发者选项 → 安装未知应用 → 打开 FireTV Home。
 
