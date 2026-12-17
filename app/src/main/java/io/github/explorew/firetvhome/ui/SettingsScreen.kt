@@ -221,8 +221,11 @@ fun SettingsScreen(
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
 
-    Box(Modifier.fillMaxSize()) {
-        AmbientBackground(DefaultAmbient, Modifier.fillMaxSize())
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Palette.Background),
+    ) {
         Row(
             Modifier
                 .fillMaxSize()

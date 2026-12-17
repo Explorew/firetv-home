@@ -35,14 +35,16 @@ fun AppRoot(vm: HomeViewModel, homeSignal: Int) {
     // Pressing Home (or launching the app again) always lands on the home screen.
     LaunchedEffect(homeSignal) { if (homeSignal > 0) screen = Screen.HOME }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Palette.Background),
-    ) {
+    // No background here: every screen paints its own, so this would be one more full-screen
+    // fill per frame for nothing.
+    Box(Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = screen,
-            transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+            // Fade-through: the old screen is gone before the new one appears.
+            transitionSpec = {
+                fadeIn(tween(Motion.PAGE_IN_MS, delayMillis = Motion.PAGE_OUT_MS)) togetherWith
+                    fadeOut(tween(Motion.PAGE_OUT_MS))
+            },
             label = "screen",
         ) { current ->
             when (current) {

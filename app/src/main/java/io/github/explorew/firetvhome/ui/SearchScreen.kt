@@ -168,8 +168,18 @@ fun SearchScreen(
         if (!home.openItem(item)) Toast.makeText(context, "没找到 Emby 客户端，请在“设置”里选择一个", Toast.LENGTH_LONG).show()
     }
 
-    Box(Modifier.fillMaxSize()) {
-        AmbientBackground(DefaultAmbient, Modifier.fillMaxSize())
+    val focusMemory = remember { FocusMemory() }
+    // The menu took focus away; give it back to the result it was opened from.
+    LaunchedEffect(menu == null) {
+        if (menu == null) focusMemory.restore()
+    }
+
+    CompositionLocalProvider(LocalFocusMemory provides focusMemory) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Palette.Background),
+    ) {
         Row(
             Modifier
                 .fillMaxSize()
@@ -218,6 +228,7 @@ fun SearchScreen(
                 onDismiss = { menu = null },
             )
         }
+    }
     }
 }
 
@@ -594,7 +605,7 @@ private fun PersonCard(person: EmbyItem, imageUrl: String?, onClick: () -> Unit)
             onClick = onClick,
             width = 60.dp,
             height = 60.dp,
-            shape = CircleShape,
+            radius = 30.dp,
             focusedScale = 1.1f,
             previewKey = "person:${person.id}",
         ) {
