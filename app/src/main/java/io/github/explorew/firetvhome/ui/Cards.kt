@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -92,6 +93,7 @@ fun TvCard(
     focusedScale: Float = 1.06f,
     containerColor: Color = Palette.Surface,
     focusedContainerColor: Color = containerColor,
+    shape: Shape = cardShape,
     onFocused: () -> Unit = {},
     content: @Composable BoxScope.(focused: Boolean) -> Unit,
 ) {
@@ -108,18 +110,18 @@ fun TvCard(
                 scaleX = scale
                 scaleY = scale
             }
-            .shadow(if (focused) 22.dp else 0.dp, cardShape, clip = false)
+            .shadow(if (focused) 22.dp else 0.dp, shape, clip = false)
             .border(
                 width = if (focused) 3.dp else 1.dp,
                 color = if (focused) Palette.FocusBorder else Color.White.copy(alpha = 0.06f),
-                shape = cardShape,
+                shape = shape,
             )
             .onFocusChanged {
                 val now = it.isFocused || it.hasFocus
                 if (now && !hasFocus) onFocused()
                 hasFocus = now
             },
-        shape = CardDefaults.shape(cardShape),
+        shape = CardDefaults.shape(shape),
         scale = CardDefaults.scale(scale = 1f, focusedScale = 1f, pressedScale = 0.97f),
         border = CardDefaults.border(border = Border.None, focusedBorder = Border.None, pressedBorder = Border.None),
         colors = CardDefaults.colors(

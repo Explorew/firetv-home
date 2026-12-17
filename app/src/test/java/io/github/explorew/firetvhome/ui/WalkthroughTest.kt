@@ -16,12 +16,16 @@ import com.android.resources.ScreenSize
 import com.android.resources.TouchScreen
 import com.android.resources.UiMode
 import io.github.explorew.firetvhome.HomeState
+import io.github.explorew.firetvhome.IndexStatus
+import io.github.explorew.firetvhome.InputMode
+import io.github.explorew.firetvhome.SearchState
 import io.github.explorew.firetvhome.MediaRow
 import io.github.explorew.firetvhome.RowKind
 import io.github.explorew.firetvhome.data.AppEntry
 import io.github.explorew.firetvhome.emby.EmbyClientApp
 import io.github.explorew.firetvhome.emby.EmbyItem
 import io.github.explorew.firetvhome.emby.UserData
+import io.github.explorew.firetvhome.setup.PhoneSearchServer
 import io.github.explorew.firetvhome.setup.PhoneSetupServer
 import io.github.explorew.firetvhome.update.UpdateInfo
 import kotlinx.coroutines.flow.Flow
@@ -130,6 +134,63 @@ class WalkthroughTest {
         ManualLoginScreen({ _, _, _ -> null }, {}, {})
     }
 
+    // ---- search ---------------------------------------------------------------------------
+
+    @Test
+    fun search18Start() = snap("18_search_start", focus = "key:S") {
+        SearchScreen(
+            SearchState(recent = listOf("shzj", "午夜", "tdk"), index = IndexStatus.Ready(12_345, INDEX_TIME)),
+            NoSearch, FakeActions, emptyList(), null, {},
+        )
+    }
+
+    @Test
+    fun search19Initials() = snap("19_search_initials", focus = "item:l4") {
+        SearchScreen(
+            SearchState(query = "s", results = listOf(latest[3], recommended[8]), index = IndexStatus.Ready(12_345, INDEX_TIME)),
+            NoSearch, FakeActions, externalSearches, null, {},
+        )
+    }
+
+    @Test
+    fun search20Phone() = snap("20_search_phone", focus = "item:l5") {
+        SearchScreen(
+            SearchState(
+                query = "夜",
+                mode = InputMode.PHONE,
+                results = listOf(latest[4], latest[1], recommended[2]),
+                people = listOf(
+                    EmbyItem(id = "p1", name = "叶知秋", type = "Person"),
+                    EmbyItem(id = "p2", name = "林夜白", type = "Person"),
+                ),
+                index = IndexStatus.Ready(12_345, INDEX_TIME),
+            ),
+            NoSearch, FakeActions, externalSearches, "http://192.168.1.23:8766/?t=k7m2qx9p4hw3", {},
+        )
+    }
+
+    @Test
+    fun search21Person() = snap("21_search_person", focus = "item:r7") {
+        SearchScreen(
+            SearchState(
+                query = "林",
+                mode = InputMode.PHONE,
+                person = EmbyItem(id = "p2", name = "林夜白", type = "Person"),
+                personTitles = listOf(recommended[6], recommended[0], latest[3], recommended[8], latest[6]),
+                index = IndexStatus.Ready(12_345, INDEX_TIME),
+            ),
+            NoSearch, FakeActions, externalSearches, "http://192.168.1.23:8766/?t=k7m2qx9p4hw3", {},
+        )
+    }
+
+    @Test
+    fun search22NoResults() = snap("22_search_no_results", focus = "noresult:去 B站 搜") {
+        SearchScreen(
+            SearchState(query = "zqx", index = IndexStatus.Ready(12_345, INDEX_TIME)),
+            NoSearch, FakeActions, externalSearches, null, {},
+        )
+    }
+
     /** Not a screenshot: writes the phone-side login page so CI can render it in a browser. */
     @Test
     fun phoneWebPage() {
@@ -138,13 +199,14 @@ class WalkthroughTest {
         File(dir, "phone_form.html").writeText(server.formPage())
         File(dir, "phone_error.html").writeText(server.formPage("用户名或密码不对", "https://emby.example.com", "xiaowang"))
         File(dir, "phone_done.html").writeText(server.donePage())
+        File(dir, "phone_search.html").writeText(PhoneSearchServer { }.inputPage())
     }
 
     // ---- helpers --------------------------------------------------------------------------
 
     private fun home(name: String, state: HomeState, focus: String? = null, scroll: Int = 0, menu: String? = null) =
         snap(name, focus, scroll, menu) {
-        HomeScreen(state = state, actions = FakeActions, onOpenSettings = {}, onPhoneLogin = {}, onManualLogin = {})
+        HomeScreen(state = state, actions = FakeActions, onOpenSettings = {}, onOpenSearch = {}, onPhoneLogin = {}, onManualLogin = {})
     }
 
     private fun snap(name: String, focus: String? = null, scroll: Int = 0, menu: String? = null, content: @Composable () -> Unit) {
@@ -182,6 +244,18 @@ class WalkthroughTest {
         override val messages: Flow<String> = emptyFlow()
     }
 
+    private object NoSearch : SearchActions {
+        override fun type(char: Char) = Unit
+        override fun backspace() = Unit
+        override fun clear() = Unit
+        override fun setQuery(text: String) = Unit
+        override fun setMode(mode: InputMode) = Unit
+        override fun openPerson(person: EmbyItem) = Unit
+        override fun closePerson() = Unit
+        override fun resultOpened() = Unit
+        override fun retryIndex() = Unit
+    }
+
     private object NoSettings : SettingsActions {
         override fun logout() = Unit
         override fun refreshRecommendations() = Unit
@@ -196,6 +270,9 @@ class WalkthroughTest {
     }
 
     private companion object {
+        const val INDEX_TIME = 1_765_900_800_000L
+        val externalSearches = listOf<Pair<String, () -> Unit>>("去 B站 搜" to {}, "去 YouTube 搜" to {})
+
         fun load(name: String): ImageBitmap? =
             WalkthroughTest::class.java.classLoader!!.getResourceAsStream("art/$name.png")?.use {
                 BitmapFactory.decodeStream(it)?.asImageBitmap()

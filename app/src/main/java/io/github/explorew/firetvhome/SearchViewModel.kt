@@ -91,6 +91,11 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         searchJob = viewModelScope.launch { runSearch(query) }
     }
 
+    /** From the phone keyboard's server thread: hop to the main thread first. */
+    fun setQueryFromPhone(text: String) {
+        viewModelScope.launch { if (text != _state.value.query) setQuery(text) }
+    }
+
     fun openPerson(person: EmbyItem) {
         remember(_state.value.query)
         _state.update { it.copy(person = person, personTitles = emptyList(), loading = true) }

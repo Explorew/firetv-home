@@ -18,15 +18,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.explorew.firetvhome.HomeViewModel
+import io.github.explorew.firetvhome.SearchViewModel
 
-enum class Screen { HOME, SETTINGS, PHONE_LOGIN, MANUAL_LOGIN }
+enum class Screen { HOME, SEARCH, SETTINGS, PHONE_LOGIN, MANUAL_LOGIN }
 
 @Composable
 fun AppRoot(vm: HomeViewModel, homeSignal: Int) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val actions = remember(vm) { ViewModelHomeActions(vm, context) }
+    val searchVm: SearchViewModel = viewModel()
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
 
     // Pressing Home (or launching the app again) always lands on the home screen.
@@ -47,8 +50,14 @@ fun AppRoot(vm: HomeViewModel, homeSignal: Int) {
                     state = state,
                     actions = actions,
                     onOpenSettings = { screen = Screen.SETTINGS },
+                    onOpenSearch = { screen = Screen.SEARCH },
                     onPhoneLogin = { screen = Screen.PHONE_LOGIN },
                     onManualLogin = { screen = Screen.MANUAL_LOGIN },
+                )
+                Screen.SEARCH -> SearchRoute(
+                    vm = searchVm,
+                    home = actions,
+                    onBack = { screen = Screen.HOME },
                 )
                 Screen.SETTINGS -> SettingsRoute(
                     state = state,

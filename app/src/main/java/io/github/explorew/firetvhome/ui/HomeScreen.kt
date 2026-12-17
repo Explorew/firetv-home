@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,6 +46,7 @@ import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -70,6 +70,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -115,10 +116,12 @@ private sealed interface Spotlight {
 
 /** What the long-press menu is open for. */
 @Immutable
-private sealed interface MenuTarget {
-    data class Media(val item: EmbyItem, val kind: RowKind) : MenuTarget
+internal sealed interface MenuTarget {
+    data class Media(val item: EmbyItem, val allowDismiss: Boolean) : MenuTarget
     data class App(val app: AppEntry) : MenuTarget
 }
+
+private val RowKind.allowsDismiss: Boolean get() = this == RowKind.RECOMMENDED || this == RowKind.LATEST
 
 private val ScreenPadding = 52.dp
 private const val BACKDROP_WIDTH_PX = 1280
@@ -131,6 +134,7 @@ fun HomeScreen(
     state: HomeState,
     actions: HomeActions,
     onOpenSettings: () -> Unit,
+    onOpenSearch: () -> Unit,
     onPhoneLogin: () -> Unit,
     onManualLogin: () -> Unit,
 ) {
@@ -222,7 +226,7 @@ fun HomeScreen(
         Backdrop(url = backdropUrl, modifier = Modifier.fillMaxSize())
 
         Column(Modifier.fillMaxSize()) {
-            TopBar(state, actions, onOpenSettings)
+            TopBar(state, actions, onOpenSettings, onOpenSearch)
             SpotlightPanel(
                 spotlight = spotlight,
                 logoUrl = spotlightItem?.let { actions.logoUrl(it, LOGO_HEIGHT_PX) },
@@ -231,7 +235,7 @@ fun HomeScreen(
                     .height(198.dp)
                     .fillMaxWidth(0.56f),
             )
-            CompositionLocalProvider(LocalBringIntoViewSpec provides rememberPinnedRowSpec()) {
+            CompositionLocalProvider(LocalBringIntoViewSpec provides rememberPinnedScrollSpec(pin = 50.dp)) {
             LazyColumn(
                 state = rememberLazyListState(initialFirstVisibleItemIndex = LocalPreviewScroll.current),
                 modifier = Modifier
@@ -318,7 +322,7 @@ fun HomeScreen(
                             },
                             onFocus = { focused = Spotlight.Media(it) },
                             onClick = openItem,
-                            onMenu = { menu = MenuTarget.Media(it, row.kind) },
+                            onMenu = { menu = MenuTarget.Media(it, row.kind.allowsDismiss) },
                         )
                     }
                 }
@@ -361,7 +365,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun ItemMenu(
+internal fun ItemMenu(
     target: MenuTarget,
     actions: HomeActions,
     posterPx: Int,
@@ -395,7 +399,7 @@ private fun ItemMenu(
                     } else {
                         add(MenuAction("played", "标记为看过", Icons.Outlined.CheckCircle) { actions.setPlayed(item, true) })
                     }
-                    if (target.kind == RowKind.RECOMMENDED || target.kind == RowKind.LATEST) {
+                    if (target.allowDismiss) {
                         add(
                             MenuAction("dismiss", "不感兴趣", Icons.Outlined.Close, "不再推荐") { actions.dismiss(item) },
                         )
@@ -437,7 +441,7 @@ private fun previewMenu(key: String?, state: HomeState): MenuTarget? {
     if (key == null) return null
     if (key.startsWith("item:")) {
         val id = key.removePrefix("item:")
-        for (row in state.rows) row.items.firstOrNull { it.id == id }?.let { return MenuTarget.Media(it, row.kind) }
+        for (row in state.rows) row.items.firstOrNull { it.id == id }?.let { return MenuTarget.Media(it, row.kind.allowsDismiss) }
     }
     if (key.startsWith("app:")) {
         val pkg = key.removePrefix("app:")
@@ -461,60 +465,6 @@ private fun previewSpotlight(key: String?, state: HomeState): Spotlight? {
 
 private val RowKind.isWide: Boolean get() = this == RowKind.RESUME || this == RowKind.NEXT_UP
 
-/**
- * Rows scroll only when focus reaches an edge (keeping a peek of the next card), instead of
- * re-centring on every press. Re-centring while the focused card also scales looked jittery.
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun rememberEdgeScrollSpec(): BringIntoViewSpec {
-    val density = LocalDensity.current
-    return remember(density) {
-        val lead = with(density) { ScreenPadding.toPx() }
-        val trail = with(density) { (ScreenPadding + 64.dp).toPx() }
-        // A focused card is drawn ~6% larger; its reported bounds grow by a few pixels each
-        // side while it animates. Ignore that so the row doesn't nudge back and forth.
-        val slack = with(density) { 14.dp.toPx() }
-        object : BringIntoViewSpec {
-            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = when {
-                offset < lead - slack -> offset - lead
-                offset + size > containerSize - trail + slack -> offset + size - (containerSize - trail)
-                else -> 0f
-            }
-        }
-    }
-}
-
-/** The list keeps the focused row at the same height, just under the spotlight. */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun rememberPinnedRowSpec(): BringIntoViewSpec {
-    val density = LocalDensity.current
-    return remember(density) {
-        // Row header (≈26dp) + gap (8dp) + card padding (10dp) + list top padding (6dp).
-        val pin = with(density) { 50.dp.toPx() }
-        // Moving within a row only changes the card's bounds by its lift animation (a few
-        // pixels); moving between rows changes them by a whole row. Only the latter scrolls.
-        val slack = with(density) { 28.dp.toPx() }
-        object : BringIntoViewSpec {
-            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-                val distance = offset - pin
-                return if (kotlin.math.abs(distance) < slack) 0f else distance
-            }
-        }
-    }
-}
-
-/** The ≡ button on the Fire TV remote opens the same menu as a long press. */
-private fun Modifier.menuKey(onMenu: () -> Unit): Modifier = onPreviewKeyEvent {
-    if (it.key == Key.Menu && it.type == KeyEventType.KeyUp) {
-        onMenu()
-        true
-    } else {
-        false
-    }
-}
-
 // ---- rows ---------------------------------------------------------------------------------
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
@@ -526,7 +476,9 @@ private fun CardRow(
 ) {
     Column(Modifier.fillMaxWidth()) {
         RowHeader(title, subtitle, Modifier.padding(start = ScreenPadding, end = ScreenPadding, bottom = 8.dp))
-        CompositionLocalProvider(LocalBringIntoViewSpec provides rememberEdgeScrollSpec()) {
+        CompositionLocalProvider(
+            LocalBringIntoViewSpec provides rememberEdgeScrollSpec(lead = ScreenPadding, trail = ScreenPadding + 64.dp),
+        ) {
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -629,7 +581,7 @@ private fun AppsRow(
 // ---- top area -----------------------------------------------------------------------------
 
 @Composable
-private fun TopBar(state: HomeState, actions: HomeActions, onOpenSettings: () -> Unit) {
+private fun TopBar(state: HomeState, actions: HomeActions, onOpenSettings: () -> Unit, onOpenSearch: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -668,7 +620,9 @@ private fun TopBar(state: HomeState, actions: HomeActions, onOpenSettings: () ->
             )
             Spacer(Modifier.width(12.dp))
         }
-        IconPill(onClick = onOpenSettings)
+        IconPill(Icons.Outlined.Search, "搜索", onClick = onOpenSearch)
+        Spacer(Modifier.width(10.dp))
+        IconPill(Icons.Outlined.Settings, "设置", onClick = onOpenSettings)
         Spacer(Modifier.width(22.dp))
         Clock()
     }
@@ -703,7 +657,7 @@ fun PillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
 }
 
 @Composable
-private fun IconPill(onClick: () -> Unit) {
+private fun IconPill(icon: ImageVector, description: String, onClick: () -> Unit) {
     Button(
         onClick = onClick,
         modifier = Modifier.size(38.dp),
@@ -718,7 +672,7 @@ private fun IconPill(onClick: () -> Unit) {
         ),
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.Settings, contentDescription = "设置", modifier = Modifier.size(20.dp))
+            Icon(icon, contentDescription = description, modifier = Modifier.size(20.dp))
         }
     }
 }
