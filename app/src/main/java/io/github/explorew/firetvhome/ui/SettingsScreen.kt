@@ -91,6 +91,8 @@ data class SettingsUi(
     val enabling: Boolean = false,
     /** Home-hub pairing, for the 推送 row. */
     val push: PushStatus = PushStatus(paired = false),
+    /** TMDb art switch and key, for the TMDb row. */
+    val tmdb: TmdbUi = TmdbUi(),
 )
 
 interface SettingsActions {
@@ -117,6 +119,7 @@ fun SettingsRoute(
     onPhoneLogin: () -> Unit,
     onManualLogin: () -> Unit,
     onOpenPush: () -> Unit = {},
+    onOpenTmdb: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val prefs = remember { Prefs(context) }
@@ -136,7 +139,8 @@ fun SettingsRoute(
     var enabling by remember { mutableStateOf(false) }
     val events by Diagnostics.events.collectAsState()
     val clients = remember(tick / 20) { EmbyLauncher.detectClients(context) }
-    val ui = remember(tick, events, enabling, clients, state.pushPairCount) {
+    val tmdbVersion = TmdbArt.configVersion
+    val ui = remember(tick, events, enabling, clients, state.pushPairCount, tmdbVersion) {
         SettingsUi(
             serviceEnabled = RedirectControl.isServiceEnabled(context),
             serviceRunning = RedirectControl.isServiceRunning(context),
@@ -152,6 +156,7 @@ fun SettingsRoute(
             systemLabel = RedirectControl.systemLabel,
             enabling = enabling,
             push = readPushStatus(context, state),
+            tmdb = readTmdbUi(context),
         )
     }
     val actions = remember(vm) {
@@ -209,7 +214,7 @@ fun SettingsRoute(
             }
         }
     }
-    SettingsScreen(state, ui, actions, onBack, onPhoneLogin, onManualLogin, onOpenPush)
+    SettingsScreen(state, ui, actions, onBack, onPhoneLogin, onManualLogin, onOpenPush, onOpenTmdb)
 }
 
 @Composable
@@ -221,6 +226,7 @@ fun SettingsScreen(
     onPhoneLogin: () -> Unit,
     onManualLogin: () -> Unit,
     onOpenPush: () -> Unit = {},
+    onOpenTmdb: () -> Unit = {},
 ) {
     SafeBackHandler { onBack() }
     var confirmLogout by remember { mutableStateOf(false) }
@@ -392,6 +398,24 @@ fun SettingsScreen(
                     onClick = { actions.setBackdrops(!state.showBackdrops) },
                 )
             }
+            item {
+                SettingRow(
+                    title = "TMDb 横版图",
+                    value = ui.tmdb.label,
+                    status = when {
+                        ui.tmdb.rejected -> Palette.Warning
+                        ui.tmdb.enabled -> Palette.Success
+                        else -> null
+                    },
+                    description = if (ui.tmdb.hasKey) {
+                        "横版大图先从 TMDb 取，取不到再用 Emby 的。按确认键查看或关闭"
+                    } else {
+                        "横版大图先从 TMDb 取，取不到再用 Emby 的。要用你自己的免费 TMDb 密钥，按确认键设置"
+                    },
+                    onClick = onOpenTmdb,
+                    previewKey = "setting:tmdb",
+                )
+            }
 
             // ---- Updates -------------------------------------------------------------------
             item { Section("更新") }
@@ -428,18 +452,8 @@ fun SettingsScreen(
                             append(if (ui.canSelfEnable) "，有写设置权限" else "，无写设置权限")
                             append(if (ui.restricted) "，受限设置未允许" else "")
                             append("\n\n")
-                            // Landscape art looked up through the Emby server (RemoteArt).
-                            val art = RemoteArt.summary
-                            append("横版图查找：")
-                            append(
-                                if (art.asked == 0) {
-                                    "这次运行还没有查过"
-                                } else {
-                                    "查了 ${art.asked} 部，找到 ${art.found}，没有 ${art.none}，失败 ${art.failed}，服务器平均 ${art.averageMs}ms"
-                                },
-                            )
-                            RemoteArt.stopped?.let { append("\n已停止：").append(it) }
-                            if (RemoteArt.log.isNotEmpty()) append('\n').append(RemoteArt.log.take(10).joinToString("\n"))
+                            append("TMDb 横版图：").append(tmdbDiagnostics(ui.tmdb))
+                            if (TmdbArt.log.isNotEmpty()) append('\n').append(TmdbArt.log.take(10).joinToString("\n"))
                             append("\n\n")
                             ui.crash?.let { append("上次崩溃：\n").append(it.lines().take(8).joinToString("\n")).append("\n\n") }
                             append(if (ui.events.isEmpty()) "暂无事件" else ui.events.take(15).joinToString("\n"))

@@ -8,11 +8,14 @@ import coil.memory.MemoryCache
 import io.github.explorew.firetvhome.data.Diagnostics
 import io.github.explorew.firetvhome.data.Http
 import io.github.explorew.firetvhome.data.Prefs
+import io.github.explorew.firetvhome.ui.TmdbArt
 
 class App : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         Diagnostics.installCrashHandler(this)
+        // Off the main thread; makes kept TMDb art ready before the first rows are drawn.
+        TmdbArt.preload(this)
     }
 
     /**

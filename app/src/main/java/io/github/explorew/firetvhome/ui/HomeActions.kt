@@ -11,7 +11,6 @@ import io.github.explorew.firetvhome.data.AppsRepository
 import io.github.explorew.firetvhome.data.Prefs
 import io.github.explorew.firetvhome.emby.EmbyItem
 import io.github.explorew.firetvhome.emby.EmbyLauncher
-import io.github.explorew.firetvhome.emby.RemoteImagesResult
 
 /** Everything the home screen can ask for; keeps the UI independent of Android services. */
 interface HomeActions {
@@ -33,11 +32,8 @@ interface HomeActions {
     /** Removes a card from the 待看 (push) row. */
     fun removeFromQueue(item: EmbyItem)
 
-    /** Landscape images the server's metadata providers offer for [itemId] (see RemoteArt). */
-    suspend fun remoteBackdrops(itemId: String): RemoteImagesResult
-
-    /** The server's image providers for [itemId], as raw text (diagnostics only). */
-    suspend fun remoteArtProviders(itemId: String): String
+    /** Library entries by id, with their provider ids: an episode's show, for TMDb art (see TmdbArt). */
+    suspend fun libraryItems(ids: List<String>): List<EmbyItem>
     fun openSeries(item: EmbyItem): Boolean
     fun openAppInfo(app: AppEntry): Boolean
     fun uninstall(app: AppEntry): Boolean
@@ -71,8 +67,7 @@ class ViewModelHomeActions(private val vm: HomeViewModel, private val context: C
     override fun setPlayed(item: EmbyItem, played: Boolean) = vm.setPlayed(item, played)
     override fun dismiss(item: EmbyItem) = vm.dismiss(item)
     override fun removeFromQueue(item: EmbyItem) = vm.removeFromQueue(item)
-    override suspend fun remoteBackdrops(itemId: String) = vm.emby.remoteImages(itemId, "Backdrop")
-    override suspend fun remoteArtProviders(itemId: String) = vm.emby.remoteImageProviders(itemId)
+    override suspend fun libraryItems(ids: List<String>) = vm.emby.itemsByIds(ids)
     override fun openSeries(item: EmbyItem): Boolean {
         val seriesId = item.seriesId ?: return false
         return EmbyLauncher.open(context, item.copy(id = seriesId, type = "Series"), prefs)

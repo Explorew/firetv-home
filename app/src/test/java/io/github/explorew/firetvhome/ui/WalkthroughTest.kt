@@ -24,11 +24,11 @@ import io.github.explorew.firetvhome.RowKind
 import io.github.explorew.firetvhome.data.AppEntry
 import io.github.explorew.firetvhome.emby.EmbyClientApp
 import io.github.explorew.firetvhome.emby.EmbyItem
-import io.github.explorew.firetvhome.emby.RemoteImagesResult
 import io.github.explorew.firetvhome.emby.UserData
 import io.github.explorew.firetvhome.setup.PhoneSearchServer
 import io.github.explorew.firetvhome.setup.PhoneSetupServer
 import io.github.explorew.firetvhome.setup.PushSetupServer
+import io.github.explorew.firetvhome.setup.TmdbSetupServer
 import io.github.explorew.firetvhome.core.QueueEntry
 import io.github.explorew.firetvhome.push.PushRepository
 import io.github.explorew.firetvhome.update.UpdateInfo
@@ -206,6 +206,28 @@ class WalkthroughTest {
         )
     }
 
+    // ---- TMDb art -------------------------------------------------------------------------
+
+    @Test
+    fun tmdb42Settings() = snap("42_settings_tmdb", focus = "setting:tmdb", scroll = 12) {
+        SettingsScreen(library, settingsUi.copy(tmdb = TmdbUi(hasKey = true, enabled = true, kept = 37)), NoSettings, {}, {}, {})
+    }
+
+    @Test
+    fun tmdb43Key() = snap("43_tmdb_key") {
+        TmdbScreen(TmdbUi(), 0, { null }, {}, {}, {}, previewUrl = "http://192.168.1.23:8768/?t=k7m2qx9p4hw3")
+    }
+
+    @Test
+    fun tmdb44Status() = snap("44_tmdb_status", focus = "tmdb:toggle") {
+        TmdbScreen(TmdbUi(hasKey = true, enabled = true, kept = 37), 0, { null }, {}, {}, {})
+    }
+
+    @Test
+    fun tmdb45Rejected() = snap("45_tmdb_rejected", focus = "tmdb:new") {
+        TmdbScreen(TmdbUi(hasKey = true, enabled = true, rejected = true, kept = 37), 0, { null }, {}, {}, {})
+    }
+
     // ---- search ---------------------------------------------------------------------------
 
     @Test
@@ -276,6 +298,10 @@ class WalkthroughTest {
         File(dir, "push_form.html").writeText(push.formPage())
         File(dir, "push_error.html").writeText(push.formPage("密钥不对，或者已经被作废"))
         File(dir, "push_done.html").writeText(push.donePage())
+        val tmdb = TmdbSetupServer { null }
+        File(dir, "tmdb_form.html").writeText(tmdb.formPage())
+        File(dir, "tmdb_error.html").writeText(tmdb.formPage("TMDb 不接受这个密钥。复制的时候是不是少了一段？"))
+        File(dir, "tmdb_done.html").writeText(tmdb.donePage())
     }
 
     // ---- helpers --------------------------------------------------------------------------
@@ -315,8 +341,7 @@ class WalkthroughTest {
         override fun setPlayed(item: EmbyItem, played: Boolean) = Unit
         override fun dismiss(item: EmbyItem) = Unit
         override fun removeFromQueue(item: EmbyItem) = Unit
-        override suspend fun remoteBackdrops(itemId: String) = RemoteImagesResult()
-        override suspend fun remoteArtProviders(itemId: String) = ""
+        override suspend fun libraryItems(ids: List<String>) = emptyList<EmbyItem>()
         override fun openSeries(item: EmbyItem) = true
         override fun openAppInfo(app: AppEntry) = true
         override fun uninstall(app: AppEntry) = true

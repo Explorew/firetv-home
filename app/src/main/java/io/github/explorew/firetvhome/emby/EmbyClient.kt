@@ -48,7 +48,7 @@ class EmbyClient(
         }
 
         private val listFields = mapOf(
-            "Fields" to "Overview,Genres,ProductionYear,CommunityRating,OfficialRating,RunTimeTicks,BackdropImageTags,PrimaryImageAspectRatio",
+            "Fields" to "Overview,Genres,ProductionYear,CommunityRating,OfficialRating,RunTimeTicks,BackdropImageTags,PrimaryImageAspectRatio,ProviderIds",
             "EnableImageTypes" to "Primary,Backdrop,Thumb,Logo",
             "ImageTypeLimit" to "1",
             "EnableUserData" to "true",
@@ -356,23 +356,6 @@ class EmbyClient(
             else -> null
         }
     }
-
-    /**
-     * Images the server's metadata providers offer for an item, such as TMDb backdrops for a
-     * title whose library entry has none. Read-only: the server looks them up live and returns
-     * their addresses; nothing is downloaded into the (shared) library.
-     */
-    suspend fun remoteImages(itemId: String, type: String, limit: Int = 12): RemoteImagesResult {
-        val body = get(
-            "/emby/Items/$itemId/RemoteImages",
-            mapOf("Type" to type, "Limit" to "$limit", "IncludeAllLanguages" to "true"),
-        )
-        return decode<RemoteImagesResult>(body).copy(raw = body.take(300))
-    }
-
-    /** Which image providers the server offers for an item, as raw JSON (diagnostics only). */
-    suspend fun remoteImageProviders(itemId: String): String =
-        get("/emby/Items/$itemId/RemoteImages/Providers", emptyMap()).take(300)
 
     // ---- plumbing -----------------------------------------------------------------
 

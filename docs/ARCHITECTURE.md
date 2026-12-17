@@ -99,10 +99,11 @@
 
 | 文件 | 内容 |
 |---|---|
-| `AppRoot` | 页面切换：HOME、SEARCH、SETTINGS、PHONE_LOGIN、MANUAL_LOGIN |
+| `AppRoot` | 页面切换：HOME、SEARCH、SETTINGS、PHONE_LOGIN、MANUAL_LOGIN、PUSH_SETUP、TMDB |
 | `HomeScreen` | 顶栏、标题区（底边固定在 278dp，向上生长）、内容行列表；「接着看」在界面层合并 RESUME 和 NEXT_UP；长按菜单的目标 `MenuTarget` 和 `ItemMenu`（搜索页也复用）；≡ 键也能打开菜单（`menuKey`） |
 | `Backdrop` | 全屏背景：暗角在后台线程画进位图，换图时交叉淡入；没有背景图的片子用海报模糊成的色场 |
-| `RemoteArt` | 片库里只有竖版海报的片子：请 Emby 服务器列出 TMDb、fanart 上的候选背景图（`/Items/{id}/RemoteImages`，只读），挑一张 16:9 的直接从图片网站加载；结果在电视上存 30 天，查找记录在“设置 → 诊断”和 logcat 的 `FireTvArt` 里 |
+| `TmdbArt` | 可选的 TMDb 横版图（默认关闭，用用户自己的密钥）：每部片都先用 TMDb 的背景图，取不到再用 Emby 的。查找顺序：背景停住的片 → 屏幕上的卡片（3 个并行）→ 其余的（主页在前台、屏幕上 1.5 秒没有查询后逐个查）。缓存规则见 `art/ArtRules.kt` 的 `ArtCachePolicy`；查找记录在“设置 → 诊断”和 logcat 的 `FireTvArt` 里 |
+| `TmdbScreen` | 设置 → TMDb 横版图：扫码在手机上填密钥（`setup/TmdbSetupServer`，端口 8768），开关、更换、删除 |
 | `Cards` | `TvCard`（自己画焦点：放大 1.06、卡片外的白色描边环；自己处理遥控器确认键 `dpadClickable`）、`PosterCard`、`WideCard`、`AppCard`、`ActionCard`、`RemoteImage`、`FocusMemory` |
 | `Motion` | 动效时长和缓动曲线（对应设计稿的「动效」板） |
 | `ScrollSpecs` | 横向行只在焦点接近边缘时才滚动，并忽略卡片放大带来的尺寸变化 |
@@ -112,6 +113,14 @@
 | `LoginScreens` | 手机扫码登录和手动登录 |
 | `HomeActions` | 界面到 ViewModel 的接口，方便测试时替换成假的实现 |
 | `Preview` | 截图测试用的 CompositionLocal |
+
+`art/`（不依赖界面）：
+
+| 文件 | 内容 |
+|---|---|
+| `TmdbClient` | 只读的 TMDb v3 客户端：查背景图、`/find`（IMDb、TVDB 编号）、搜索、验证密钥。“API 读访问令牌”放在请求头，“API 密钥”作为 `api_key` 参数；都不写进日志 |
+| `ArtRules` | 纯函数：Emby 条目对应哪部 TMDb 片（`ProviderIds` → `/find` → 片名加年份的严格搜索）、挑哪张背景图、图片地址、缓存条目的格式和有效期 |
+| `TmdbConfig` | 开关和密钥。密钥用 `SecretBox`（Keystore）加密后存在电视上，不在代码、APK 或仓库里 |
 
 ## 6. 偏好设置（`Prefs`）
 

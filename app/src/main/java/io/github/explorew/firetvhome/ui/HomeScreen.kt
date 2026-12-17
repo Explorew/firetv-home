@@ -47,6 +47,7 @@ import androidx.compose.material.icons.outlined.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -92,6 +93,7 @@ import io.github.explorew.firetvhome.MediaRow
 import io.github.explorew.firetvhome.RowKind
 import io.github.explorew.firetvhome.data.AppEntry
 import io.github.explorew.firetvhome.emby.EmbyItem
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -161,9 +163,6 @@ private val RowPadding = 12.dp
 /** A focused card never comes closer than this to the right edge. */
 private val RowTrail = 88.dp
 
-/** How long the backdrop must rest on a title before its missing art is looked up. */
-private const val ART_LOOKUP_DELAY_MS = 500L
-
 private val FactsColor = Color.White.copy(alpha = 0.74f)
 private val OverviewColor = Color.White.copy(alpha = 0.82f)
 private val ClockDateColor = Color.White.copy(alpha = 0.82f)
@@ -222,35 +221,34 @@ fun HomeScreen(
         actions.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
     }
 
-    // Landscape art for titles that only have a poster in the library (see RemoteArt): first
-    // for 接着看, right after the rows arrive; for the backdrop, only for a title the user stays
-    // on for a moment. Lookups run one at a time in the background and are kept on the TV.
-    val artScope = rememberCoroutineScope()
-    val showBackdropsNow by rememberUpdatedState(state.showBackdrops)
+    // TMDb art, when switched on (see TmdbArt): the settled title first, then cards on screen
+    // (each card reports itself, see TrackOnScreen), then the rest of the rows in the
+    // background while this screen is in front.
+    val tmdbOn = live && TmdbArt.mode == TmdbArt.Mode.ON
     if (live) {
-        LaunchedEffect(rows) {
-            RemoteArt.load(context)
-            rows.filter { it.wide }
-                .flatMap { it.items }
-                .filter { !it.isPlaceholder && actions.thumbUrl(it, widePx) == null }
-                .forEach { item ->
-                    RemoteArt.lookUp(
-                        context, artKey(item), item.displayTitle, widePx, wideHeightPx,
-                        actions::remoteBackdrops, actions::remoteArtProviders,
-                    )
+        val lifecycleOwner = LocalLifecycleOwner.current
+        LaunchedEffect(lifecycleOwner) {
+            TmdbArt.preload(context)
+            TmdbArt.library = actions::libraryItems
+            TmdbArt.setCardSize(widePx, wideHeightPx)
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                TmdbArt.setActive(true)
+                try {
+                    awaitCancellation()
+                } finally {
+                    TmdbArt.setActive(false)
                 }
+            }
+        }
+    }
+    if (tmdbOn) {
+        LaunchedEffect(rows) {
+            val cardKeys = rows.filter { it.wide }.flatMap { it.items }.filter(::usesTmdbCardArt).map(::artKey).toSet()
+            TmdbArt.everything(rows.flatMap { it.items }, cardKeys)
         }
         LaunchedEffect(spot) {
-            snapshotFlow { spot.settled }.collectLatest { settled ->
-                val item = (settled as? Spotlight.Media)?.item ?: return@collectLatest
-                if (!showBackdropsNow || item.isPlaceholder || actions.backdropUrl(item, BACKDROP_WIDTH_PX) != null) return@collectLatest
-                delay(ART_LOOKUP_DELAY_MS)
-                artScope.launch {
-                    RemoteArt.lookUp(
-                        context, artKey(item), item.displayTitle, widePx, wideHeightPx,
-                        actions::remoteBackdrops, actions::remoteArtProviders,
-                    )
-                }
+            snapshotFlow { spot.settled }.collect { settled ->
+                (settled as? Spotlight.Media)?.item?.let(TmdbArt::focused)
             }
         }
     }
@@ -392,13 +390,9 @@ fun HomeScreen(
                                 modifier = alignRow(index),
                                 firstItemModifier = if (position == 0) Modifier.focusRequester(firstFocus) else Modifier,
                                 imageUrl = { item ->
-                                    if (row.wide) {
-                                        actions.thumbUrl(item, widePx)
-                                            ?: RemoteArt.found[artKey(item)]?.let { sizedArtUrl(it, widePx) }
-                                    } else {
-                                        actions.posterUrl(item, posterPx)
-                                    }
+                                    if (row.wide) wideArtUrl(item, widePx, actions) else actions.posterUrl(item, posterPx)
                                 },
+                                trackArt = tmdbOn,
                                 // For 接着看 cards whose title has no landscape still.
                                 stillPosterUrl = { item -> actions.posterUrl(item, wideHeightPx) },
                                 onFocus = { spot.focused = Spotlight.Media(it) },
@@ -638,6 +632,7 @@ private fun MediaRowView(
     modifier: Modifier,
     firstItemModifier: Modifier,
     imageUrl: (EmbyItem) -> String?,
+    trackArt: Boolean,
     stillPosterUrl: (EmbyItem) -> String?,
     onFocus: (EmbyItem) -> Unit,
     onClick: (EmbyItem) -> Unit,
@@ -651,6 +646,7 @@ private fun MediaRowView(
     ) {
         itemsIndexed(row.items, key = { _, item -> item.id }) { index, item ->
             val itemModifier = (if (index == 0) firstItemModifier else Modifier).menuKey { onMenu(item) }
+            if (trackArt) TrackOnScreen(item, probe = row.wide && usesTmdbCardArt(item))
             if (row.wide) {
                 val still = imageUrl(item)
                 WideCard(
@@ -912,9 +908,7 @@ internal fun ItemMenu(
             PlaceholderMenu(target.item, onOpen = onOpen, onRemove = { actions.removeFromQueue(it) }, onDismiss = onDismiss)
         } else {
             val item = target.item
-            val still = actions.thumbUrl(item, artPx)
-                ?: actions.backdropUrl(item, artPx)
-                ?: RemoteArt.found[artKey(item)]?.let { sizedArtUrl(it, artPx) }
+            val still = wideArtUrl(item, artPx, actions) ?: actions.backdropUrl(item, artPx)
             val poster = if (still == null) actions.posterUrl(item, artHeightPx) else null
             ActionMenu(
                 title = item.displayTitle,
@@ -1045,12 +1039,30 @@ private fun fallbackSpotlight(state: HomeState, rows: List<HomeRow>): Spotlight 
     else -> Spotlight.Message("片库里还没有内容", "在 Emby 里看点什么，这里就会出现推荐。")
 }
 
+/**
+ * Landscape art for a 接着看 card or the menu: an episode's own still first (it shows which
+ * episode), then TMDb's art when switched on, then Emby's thumb or backdrop.
+ */
+private fun wideArtUrl(item: EmbyItem, widthPx: Int, actions: HomeActions): String? {
+    if (!usesTmdbCardArt(item)) return actions.thumbUrl(item, widthPx)
+    return TmdbArt.url(item, widthPx) ?: actions.thumbUrl(item, widthPx)
+}
+
+/** Tells [TmdbArt] a card is on screen, so its art is looked up before the rest. */
+@Composable
+private fun TrackOnScreen(item: EmbyItem, probe: Boolean) {
+    DisposableEffect(item.id) {
+        TmdbArt.onScreen(item, probe)
+        onDispose { TmdbArt.offScreen(item) }
+    }
+}
+
 private fun backdropFor(spotlight: Spotlight, show: Boolean, actions: HomeActions): BackdropSource? {
     if (!show) return null
     val item = (spotlight as? Spotlight.Media)?.item ?: return null
+    // Read inside the backdrop's snapshotFlow: TMDb art found later fades in by itself.
+    TmdbArt.url(item, BACKDROP_WIDTH_PX)?.let { return BackdropSource(it, colorField = false) }
     actions.backdropUrl(item, BACKDROP_WIDTH_PX)?.let { return BackdropSource(it, colorField = false) }
-    // Read inside the backdrop's snapshotFlow: a backdrop found later fades in by itself.
-    RemoteArt.found[artKey(item)]?.let { return BackdropSource(sizedArtUrl(it, BACKDROP_WIDTH_PX), colorField = false) }
     return actions.posterUrl(item, FIELD_POSTER_HEIGHT_PX)?.let { BackdropSource(it, colorField = true) }
 }
 

@@ -54,6 +54,8 @@ data class EmbyItem(
     @SerialName("ParentLogoItemId") val parentLogoItemId: String? = null,
     @SerialName("ParentLogoImageTag") val parentLogoImageTag: String? = null,
     @SerialName("UserData") val userData: UserData? = null,
+    /** Ids at metadata sites, e.g. {"Tmdb": "603", "Imdb": "tt0133093"}; used to find TMDb art. */
+    @SerialName("ProviderIds") val providerIds: Map<String, String> = emptyMap(),
 ) {
     val isEpisode: Boolean get() = type == "Episode"
 
