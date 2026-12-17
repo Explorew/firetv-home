@@ -1,0 +1,49 @@
+            <!DOCTYPE html>
+            <html lang="zh-CN"><head><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+            <title>FireTV Home · 在手机上搜索</title>
+            <style>
+              :root{color-scheme:dark}
+              body{margin:0;font:16px/1.5 -apple-system,system-ui,"PingFang SC","Noto Sans CJK SC",sans-serif;
+                   background:#0b0d12;color:#e8eaef;display:flex;justify-content:center}
+              main{width:100%;max-width:440px;padding:32px 22px}
+              h1{font-size:24px;margin:0 0 6px}
+              .sub,.hint{color:#9aa0aa;font-size:14px}
+              .hint{margin-top:22px}
+              label{display:block;margin:16px 0 6px;font-size:14px;color:#c4c8d0}
+              input{box-sizing:border-box;width:100%;padding:13px 14px;border-radius:10px;border:1px solid #2a2f3a;
+                    background:#151922;color:#fff;font-size:16px}
+              input:focus{outline:none;border-color:#7cc4ff}
+              button{margin-top:24px;width:100%;padding:14px;border:0;border-radius:10px;background:#7cc4ff;
+                     color:#08111c;font-size:17px;font-weight:600}
+              .err{margin-top:14px;padding:12px 14px;border-radius:10px;background:#3a1418;color:#ffb4b4}
+              .ok{font-size:20px;color:#8ee6a8}
+              .big{font-size:22px;padding:16px}
+            </style></head>
+            <body><main><h1>在手机上搜索</h1><p class="sub">打字的同时，电视上会实时显示结果。</p>
+<form id="f" autocomplete="off">
+  <input id="q" class="big" placeholder="片名、演员……" autofocus enterkeyhint="search"
+         autocapitalize="off" autocorrect="off" spellcheck="false">
+</form>
+<p id="st" class="hint">已连接电视</p>
+<script>
+  const t = "b5cvw28r75rk";
+  const q = document.getElementById("q");
+  const st = document.getElementById("st");
+  let timer = null;
+  let composing = false;
+  function send() {
+    fetch("/q", {
+      method: "POST",
+      headers: {"Content-Type": "application/x-www-form-urlencoded"},
+      body: "t=" + t + "&q=" + encodeURIComponent(q.value)
+    }).then(function (r) {
+      st.textContent = r.ok ? "已同步到电视" : "链接已失效，请重新扫描电视上的二维码";
+    }).catch(function () { st.textContent = "连不上电视，确认手机和电视在同一个 Wi-Fi"; });
+  }
+  function later() { clearTimeout(timer); timer = setTimeout(send, 250); }
+  q.addEventListener("compositionstart", function () { composing = true; });
+  q.addEventListener("compositionend", function () { composing = false; later(); });
+  q.addEventListener("input", function () { if (!composing) later(); });
+  document.getElementById("f").addEventListener("submit", function (e) { e.preventDefault(); send(); q.blur(); });
+</script></main></body></html>
