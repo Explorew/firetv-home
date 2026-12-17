@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -150,12 +152,16 @@ fun ActionMenu(
                 .background(Palette.Panel)
                 .focusProperties { exit = { FocusRequester.Cancel } }
                 .focusGroup()
-                .padding(start = 40.dp, end = 40.dp, top = 60.dp),
+                .padding(start = 40.dp, end = 40.dp, top = 56.dp, bottom = 28.dp),
         ) {
             if (artwork != null) {
+                // Takes what the title and the actions leave: a menu with five actions gets a
+                // smaller picture instead of running off the bottom of the screen.
                 Box(
                     Modifier
-                        .size(MenuArtWidth, MenuArtHeight)
+                        .weight(1f, fill = false)
+                        .widthIn(max = MenuArtWidth)
+                        .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
                         .clip(ArtShape)
                         .background(Palette.Surface),
                     content = artwork,

@@ -19,7 +19,7 @@
 3. 把截图和 `app/build/phone-preview/*.html` 强推到截图分支：`main` 推到 `screenshots`，`ui/**` 分支推到 `screenshots-ui`。
 4. 运行 `gradle :app:assembleRelease -PversionCode=<run_number> -PversionName=0.1.<run_number>`。
 5. 只在 `main` 上、并且已签名时：执行 `gh release create v<run_number> firetv-home.apk --latest`。
-6. 任何一次推送构建失败：把 Gradle 输出的结尾、`e:` 开头的编译错误和测试结果推到 `ci-log` 分支（含签名口令的行会先去掉）。沙箱里读不到 Actions 日志，看这个分支就知道错在哪。
+6. 每次推送构建结束，都把结果写进一个分支的 `STATUS` 文件：`main` 写 `ci-log`，`ui/**` 写 `ci-log-ui`（内容是 `success 或 failure、提交、分支、run number`）。失败时还会附上 Gradle 输出的结尾、`e:` 开头的编译错误和测试结果（含签名口令的行会先去掉）。沙箱里读不到 Actions 日志，看这两个分支就知道构建是否通过、错在哪。
 
 推到 `ui/**` 分支会跑完整的测试、截图和 release 构建，但不发布。大的界面改动先推到这样的分支，确认截图没问题，再快进合到 `main`。分支构建也会占用 run number，所以 `main` 上的版本号会跳号，但只增不减。
 

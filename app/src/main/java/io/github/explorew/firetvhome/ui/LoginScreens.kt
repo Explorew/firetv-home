@@ -83,6 +83,7 @@ fun PhoneLoginScreen(
             .fillMaxSize()
             .background(Palette.Background),
     ) {
+        PageClock()
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -92,10 +93,8 @@ fun PhoneLoginScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .size(320.dp)
-                    .shadow(30.dp, RoundedCornerShape(24.dp))
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Color.White)
+                    .size(300.dp)
+                    .background(Color.White, RoundedCornerShape(16.dp))
                     .padding(18.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -105,46 +104,29 @@ fun PhoneLoginScreen(
                     Text(
                         text = startError ?: if (ip == null) "电视好像没连上网络" else "正在准备…",
                         color = Color.Black,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = TvType.Body,
                     )
                 }
             }
             Column(Modifier.weight(1f)) {
-                Text(
-                    "扫码登录",
-                    style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp),
-                    color = Palette.Accent,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "用手机登录 Emby",
-                    style = MaterialTheme.typography.displaySmall.copy(fontSize = 40.sp),
-                    color = Palette.Text,
-                )
+                PageTitle("用手机登录 Emby")
                 Spacer(Modifier.height(28.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Step(1, "手机连上和电视相同的 Wi-Fi")
                     Step(2, "用相机扫左边的二维码")
                     Step(3, "在打开的网页里填服务器、用户名和密码")
                 }
                 Spacer(Modifier.height(28.dp))
                 if (url != null) {
-                    Column(
-                        Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Palette.Surface.copy(alpha = 0.7f))
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                    ) {
-                        Text("扫不了？在手机浏览器里输入", style = MaterialTheme.typography.labelSmall, color = Palette.TextMuted)
-                        Spacer(Modifier.height(4.dp))
-                        Text(url, style = MaterialTheme.typography.titleSmall, color = Palette.Accent)
-                    }
-                    Spacer(Modifier.height(24.dp))
+                    Text("扫不了？在手机浏览器里输入", style = TvType.Note, color = Palette.Subtle)
+                    Spacer(Modifier.height(4.dp))
+                    Text(url, style = TvType.ResultTitle, color = Palette.Text)
+                    Spacer(Modifier.height(28.dp))
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     PillButton(text = "返回", onClick = onBack, modifier = Modifier.focusRequester(backFocus))
                     Spacer(Modifier.width(16.dp))
-                    Text("登录成功后会自动回到主页", style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint)
+                    Text("登录成功后会自动回到主页", style = TvType.Note, color = Palette.Faint)
                 }
             }
         }
@@ -156,15 +138,14 @@ private fun Step(number: Int, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(Palette.Accent.copy(alpha = 0.16f)),
+                .size(28.dp)
+                .background(Palette.FillStrong, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Text("$number", style = MaterialTheme.typography.labelLarge, color = Palette.Accent)
+            Text("$number", style = TvType.TabLabel, color = Palette.Text)
         }
-        Spacer(Modifier.width(16.dp))
-        Text(text, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp), color = Palette.Text)
+        Spacer(Modifier.width(14.dp))
+        Text(text, style = TvType.MenuItem, color = Palette.Text)
     }
 }
 
@@ -202,33 +183,24 @@ fun ManualLoginScreen(
             .fillMaxSize()
             .background(Palette.Background),
     ) {
+        PageClock()
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 96.dp, vertical = 56.dp),
+                .padding(start = 56.dp, end = 56.dp, top = 98.dp),
             horizontalArrangement = Arrangement.spacedBy(64.dp),
         ) {
-            Column(Modifier.width(300.dp)) {
-                Text(
-                    "手动登录",
-                    style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp),
-                    color = Palette.Accent,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text("登录 Emby", style = MaterialTheme.typography.displaySmall.copy(fontSize = 40.sp), color = Palette.Text)
+            Column(Modifier.width(280.dp)) {
+                PageTitle("登录 Emby")
                 Spacer(Modifier.height(16.dp))
                 Text(
                     "按确认键打开键盘。服务器地址可以直接粘贴网页版的地址，不用删掉后面的 /web/index.html。",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = Palette.TextMuted,
+                    style = TvType.Body,
+                    color = Palette.Subtle,
                 )
             }
             Column(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Palette.Surface.copy(alpha = 0.6f))
-                    .padding(28.dp),
+                Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 TvTextField(
@@ -251,7 +223,7 @@ fun ManualLoginScreen(
                 if (error != null) {
                     Text(
                         error.orEmpty(),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = TvType.Body,
                         color = Palette.Error,
                         modifier = Modifier.fillMaxWidth(),
                     )
