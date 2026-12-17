@@ -161,6 +161,17 @@ class EmbyClient(
         ),
     )
 
+    /** Movie or series with this provider id, e.g. ("imdb", "tt0111161"); first match only. */
+    suspend fun findByProviderId(provider: String, id: String): EmbyItem? = items(
+        "/emby/Users/$userId/Items",
+        listFields + mapOf(
+            "AnyProviderIdEquals" to "$provider.$id",
+            "Recursive" to "true",
+            "IncludeItemTypes" to "Movie,Series",
+            "Limit" to "1",
+        ),
+    ).firstOrNull()
+
     suspend fun searchPeople(term: String, limit: Int = 12): List<EmbyItem> = items(
         "/emby/Persons",
         mapOf(

@@ -87,6 +87,25 @@ class Prefs(context: Context) {
         get() = sp.getLong("rec_time", 0L)
         set(value) = sp.edit().putLong("rec_time", value).apply()
 
+    // ---- push (home hub) ----------------------------------------------------------------
+    // The hub token itself is stored encrypted by push/HubConfig, never in plain text here.
+
+    var hubUrl: String?
+        get() = sp.getString("hub_url", null)
+        set(value) = sp.edit().putString("hub_url", value).apply()
+
+    var hubTokenSealed: String?
+        get() = sp.getString("hub_token_sealed", null)
+        set(value) = sp.edit().putString("hub_token_sealed", value).apply()
+
+    var hubLastSyncAt: Long
+        get() = sp.getLong("hub_last_sync", 0L)
+        set(value) = sp.edit().putLong("hub_last_sync", value).apply()
+
+    var hubLastError: String?
+        get() = sp.getString("hub_last_error", null)
+        set(value) = sp.edit().putString("hub_last_error", value).apply()
+
     val isLoggedIn: Boolean
         get() = !embyServer.isNullOrBlank() && !embyToken.isNullOrBlank() && !embyUserId.isNullOrBlank()
 

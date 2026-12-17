@@ -64,6 +64,17 @@ jobs:
           git commit -q -m "Screenshots for ${GITHUB_SHA::7}"
           git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" screenshots
 
+      # Pull requests don't publish to the screenshots branch; keep the images for review.
+      - name: Upload screenshots (pull requests)
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: |
+            app/src/test/snapshots/images/*.png
+            app/build/phone-preview/*.html
+          retention-days: 7
+
       - name: Build release APK
         run: >
           gradle :app:assembleRelease --no-daemon --stacktrace

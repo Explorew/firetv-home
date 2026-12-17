@@ -39,6 +39,11 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="emby" />
         </intent>
+        <!-- Apps that open pushed video links (YouTube, Bilibili). -->
+        <package android:name="com.amazon.firetv.youtube" />
+        <package android:name="com.teamsmart.videomanager.tv" />
+        <package android:name="com.liskovsoft.smarttubetv.beta" />
+        <package android:name="com.xiaodianshi.tv.yst" />
     </queries>
 
     <application

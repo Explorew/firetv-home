@@ -15,6 +15,10 @@ import io.github.explorew.firetvhome.emby.EmbyClient
 import io.github.explorew.firetvhome.emby.EmbyException
 import io.github.explorew.firetvhome.emby.EmbyItem
 import io.github.explorew.firetvhome.emby.Recommendations
+import io.github.explorew.firetvhome.core.PushQueue
+import io.github.explorew.firetvhome.push.HubClient
+import io.github.explorew.firetvhome.push.HubConfig
+import io.github.explorew.firetvhome.push.PushRepository
 import io.github.explorew.firetvhome.update.InstallResult
 import io.github.explorew.firetvhome.update.UpdateInfo
 import io.github.explorew.firetvhome.update.Updater
@@ -36,7 +40,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 
-enum class RowKind { RESUME, NEXT_UP, FAVORITES, RECOMMENDED, LATEST }
+enum class RowKind { QUEUE, RESUME, NEXT_UP, FAVORITES, RECOMMENDED, LATEST }
 
 @Immutable
 @Serializable
@@ -63,11 +67,14 @@ data class HomeState(
     val updateMessage: String? = null,
     val checkingUpdate: Boolean = false,
     val loginCount: Int = 0,
+    /** Bumped when push pairing changes, so screens can react. */
+    val pushPairCount: Int = 0,
 )
 
 class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
     val emby = EmbyClient(prefs)
+    val push = PushRepository(app, emby)
 
     private val _state = MutableStateFlow(
         HomeState(
@@ -86,6 +93,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     val messages: SharedFlow<String> = _messages
 
     private var rowsJob: Job? = null
+    private var pushJob: Job? = null
     private var updateJob: Job? = null
     private var lastRowsRefresh = 0L
     private var lastAppsRefresh = 0L
@@ -102,6 +110,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         if (now - lastAppsRefresh > APPS_TTL_MS) refreshApps(force = false)
         if (now - lastRowsRefresh > ROWS_TTL_MS) refreshRows()
         if (now - lastUpdateCheck > UPDATE_TTL_MS) checkForUpdate(force = false)
+        syncPush()
     }
 
     // ---- apps -------------------------------------------------------------------------
@@ -147,6 +156,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             val favorites = async { attempt { emby.favorites() } }
             val recommended = async { attempt { cachedRecommendations(forceRecommendations) } }
             val latest = async { attempt { emby.latest() } }
+            val queue = async { attempt { push.rowItems() to push.subtitle() } }
             val dismissed = prefs.dismissedIds.toSet()
 
             val resumeItems = resume.await()
@@ -172,15 +182,16 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             }
             val firstError = results.firstNotNullOfOrNull { it.third.exceptionOrNull()?.message }
             val allFailed = results.all { it.third.isFailure }
+            val queueRow = queue.await().getOrNull()?.let { (items, subtitle) -> queueRow(items, subtitle) }
             _state.update { current ->
                 current.copy(
                     loadingRows = false,
                     // Keep the last good rows on screen if everything failed (e.g. network blip).
-                    rows = if (allFailed) current.rows else rows,
+                    rows = if (allFailed) current.rows else listOfNotNull(queueRow) + rows,
                     rowsError = if (allFailed || rows.isEmpty()) firstError else null,
                 )
             }
-            if (!allFailed) saveCachedRows(rows)
+            if (!allFailed) saveCachedRows(_state.value.rows)
             if (firstError != null) Diagnostics.log("Emby：$firstError")
         }
     }
@@ -244,6 +255,66 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         _messages.tryEmit("以后不再推荐《${item.displayTitle}》")
         viewModelScope.launch { saveCachedRows(_state.value.rows) }
     }
+
+    // ---- push (待看) --------------------------------------------------------------------
+
+    /** Pulls new pushes from the home hub; cheap, and a no-op until the TV is paired. */
+    fun syncPush() {
+        if (!push.isPaired || pushJob?.isActive == true) return
+        pushJob = viewModelScope.launch {
+            val result = push.sync()
+            if (result is PushRepository.SyncResult.Done && result.added.isNotEmpty()) {
+                PushQueue.toast(result.added)?.let { _messages.tryEmit(it) }
+                refreshQueueRow()
+            }
+        }
+    }
+
+    fun removeFromQueue(item: EmbyItem) {
+        viewModelScope.launch {
+            if (push.remove(item)) {
+                _messages.tryEmit("已从“待看”移除")
+                refreshQueueRow()
+            }
+        }
+    }
+
+    /** A 待看 card that isn't a library item: open its link, or say it isn't in the library. */
+    fun openPlaceholder(item: EmbyItem) {
+        push.openPlaceholder(item)?.let { _messages.tryEmit(it) }
+    }
+
+    /** Pairing from the phone page (background thread). Returns an error message or null. */
+    fun pairPushBlocking(code: String): String? = runBlocking { pairPush(code) }
+
+    suspend fun pairPush(code: String): String? {
+        val connection = HubConfig.parse(code) ?: return "连接码格式不对：应该是 https://…#密钥"
+        HubClient.check(connection)?.let { return it }
+        HubConfig(getApplication()).save(connection)
+        Diagnostics.log("推送已配对")
+        _state.update { it.copy(pushPairCount = it.pushPairCount + 1) }
+        syncPush()
+        return null
+    }
+
+    fun unpairPush() {
+        HubConfig(getApplication()).clear()
+        Diagnostics.log("推送已断开")
+        _state.update { it.copy(pushPairCount = it.pushPairCount + 1) }
+    }
+
+    private suspend fun refreshQueueRow() {
+        val items = push.rowItems()
+        val subtitle = push.subtitle()
+        _state.update { current ->
+            val others = current.rows.filterNot { it.kind == RowKind.QUEUE }
+            current.copy(rows = listOfNotNull(queueRow(items, subtitle)) + others)
+        }
+        saveCachedRows(_state.value.rows)
+    }
+
+    private fun queueRow(items: List<EmbyItem>, subtitle: String?): MediaRow? =
+        items.takeIf { it.isNotEmpty() }?.let { MediaRow(RowKind.QUEUE, "待看", it, subtitle) }
 
     /** Blocking login for the phone-setup web page thread. Returns an error message or null. */
     fun loginBlocking(server: String, username: String, password: String): String? = runBlocking {
