@@ -64,16 +64,25 @@ jobs:
           git commit -q -m "Screenshots for ${GITHUB_SHA::7}"
           git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" screenshots
 
-      # Pull requests don't publish to the screenshots branch; keep the images for review.
-      - name: Upload screenshots (pull requests)
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
-        with:
-          name: screenshots
-          path: |
-            app/src/test/snapshots/images/*.png
-            app/build/phone-preview/*.html
-          retention-days: 7
+      # Pull requests: screenshots go to their own branch for review (artifacts can't be
+      # fetched from the agent sandbox). Never touches `screenshots` or the release.
+      - name: Publish PR screenshots
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -e
+          out=$(mktemp -d)
+          cp app/src/test/snapshots/images/*.png "$out"/
+          cp app/build/phone-preview/*.html "$out"/ 2>/dev/null || true
+          cd "$out"
+          git init -q -b "screenshots-pr"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Screenshots for PR #$PR (${GITHUB_SHA::7})"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" screenshots-pr
 
       - name: Build release APK
         run: >
