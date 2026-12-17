@@ -465,6 +465,16 @@ private fun previewSpotlight(key: String?, state: HomeState): Spotlight? {
 
 private val RowKind.isWide: Boolean get() = this == RowKind.RESUME || this == RowKind.NEXT_UP
 
+/** The ≡ button on the Fire TV remote opens the same menu as a long press. */
+internal fun Modifier.menuKey(onMenu: () -> Unit): Modifier = onPreviewKeyEvent {
+    if (it.key == Key.Menu && it.type == KeyEventType.KeyUp) {
+        onMenu()
+        true
+    } else {
+        false
+    }
+}
+
 // ---- rows ---------------------------------------------------------------------------------
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)

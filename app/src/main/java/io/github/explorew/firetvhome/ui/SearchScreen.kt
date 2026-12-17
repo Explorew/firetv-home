@@ -552,7 +552,9 @@ private fun ResultCard(item: EmbyItem, imageUrl: String?, onClick: () -> Unit, o
             height = ResultHeight,
             previewKey = "item:${item.id}",
             onFocused = { focused = true },
-            modifier = Modifier.onFocusChanged { focused = it.hasFocus },
+            modifier = Modifier
+                .onFocusChanged { focused = it.hasFocus }
+                .menuKey(onMenu),
         ) {
             Box(Modifier.fillMaxSize().background(Palette.Surface))
             Text(
