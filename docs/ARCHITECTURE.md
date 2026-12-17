@@ -100,11 +100,12 @@
 | 文件 | 内容 |
 |---|---|
 | `AppRoot` | 页面切换：HOME、SEARCH、SETTINGS、PHONE_LOGIN、MANUAL_LOGIN |
-| `HomeScreen` | 顶栏、聚光灯（198dp 高）、内容行列表；长按菜单的目标 `MenuTarget` 和 `ItemMenu`（搜索页也复用）；≡ 键也能打开菜单（`menuKey`） |
-| `Cards` | `TvCard`（自己画焦点：放大 1.06、白色描边、提到最上层）、`PosterCard`、`WideCard`、`AppCard`、`ActionCard`、`RemoteImage` |
+| `HomeScreen` | 顶栏、标题区（底边固定在 278dp，向上生长）、内容行列表；「接着看」在界面层合并 RESUME 和 NEXT_UP；长按菜单的目标 `MenuTarget` 和 `ItemMenu`（搜索页也复用）；≡ 键也能打开菜单（`menuKey`） |
+| `Backdrop` | 全屏背景：暗角在后台线程画进位图，换图时交叉淡入；没有背景图的片子用海报模糊成的色场 |
+| `Cards` | `TvCard`（自己画焦点：放大 1.06、卡片外的白色描边环；自己处理遥控器确认键 `dpadClickable`）、`PosterCard`、`WideCard`、`AppCard`、`ActionCard`、`RemoteImage`、`FocusMemory` |
+| `Motion` | 动效时长和缓动曲线（对应设计稿的「动效」板） |
 | `ScrollSpecs` | 横向行只在焦点接近边缘时才滚动，并忽略卡片放大带来的尺寸变化 |
-| `Ambient` | 从海报取主色（Palette），返回 `State<Color>`，只在绘制阶段读取 |
-| `ActionMenu` | 右侧滑出的菜单面板 |
+| `ActionMenu` | 长按菜单：画在页面里的右侧面板，滑入滑出，焦点关在面板里 |
 | `SearchScreen` | 首字母键盘、手机二维码、结果网格、演员作品 |
 | `SettingsScreen` | 设置和诊断信息；每 1.5 秒重新读取一次接管状态 |
 | `LoginScreens` | 手机扫码登录和手动登录 |

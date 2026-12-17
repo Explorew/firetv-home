@@ -16,9 +16,12 @@
 
 1. 用 Secret `SIGNING_PASSPHRASE` 解密 `signing/release.p12.enc`（openssl aes-256-cbc，pbkdf2，250000 次迭代）。如果没有这个 Secret，就不签名，也不发布。
 2. 运行 `gradle :app:recordPaparazziDebug`：执行所有单元测试，并渲染截图。
-3. 只在 `main` 上：把截图和 `app/build/phone-preview/*.html` 强推到 `screenshots` 分支。
+3. 把截图和 `app/build/phone-preview/*.html` 强推到截图分支：`main` 推到 `screenshots`，`ui/**` 分支推到 `screenshots-ui`。
 4. 运行 `gradle :app:assembleRelease -PversionCode=<run_number> -PversionName=0.1.<run_number>`。
 5. 只在 `main` 上、并且已签名时：执行 `gh release create v<run_number> firetv-home.apk --latest`。
+6. 任何一次推送构建失败：把 Gradle 输出的结尾、`e:` 开头的编译错误和测试结果推到 `ci-log` 分支（含签名口令的行会先去掉）。沙箱里读不到 Actions 日志，看这个分支就知道错在哪。
+
+推到 `ui/**` 分支会跑完整的测试、截图和 release 构建，但不发布。大的界面改动先推到这样的分支，确认截图没问题，再快进合到 `main`。分支构建也会占用 run number，所以 `main` 上的版本号会跳号，但只增不减。
 
 Maven Central 在 CI 里曾经返回过 429（被限流），所以 `settings.gradle.kts` 里优先使用 Google 的镜像 `maven-central.storage-download.googleapis.com/maven2/`。
 
@@ -82,8 +85,8 @@ google-chrome --headless=new --no-sandbox --window-size=390,760 --force-device-s
 - 用到 `BringIntoViewSpec`、`LocalBringIntoViewSpec` 时，需要加 `@OptIn(ExperimentalFoundationApi::class)`。
 - compileSdk 固定为 34：Paparazzi 1.3.5 不支持 35。
 - R8 开启了压缩和资源裁剪。新增依赖如果会用到反射或序列化，要在 `app/proguard-rules.pro` 里加 keep 规则（参考 pinyin4j 的写法）。
-- 遥控器长按确认键：抬起那一下会落到菜单的第一项上。`ActionMenu` 用一个 armed 标记吞掉这次抬起，别删。
-- 所有能获得焦点的卡片都用 `TvCard`，它自己画焦点效果。不要再叠加 tv-material 自带的缩放或边框。
+- 遥控器长按确认键：抬起那一下会落到菜单的第一项上。`ActionMenu` 用一个 armed 标记吞掉这次抬起；`dpadClickable` 也会忽略没有对应按下的抬起。两道都别删。
+- 所有能获得焦点的卡片都用 `TvCard`，它自己画焦点效果、自己处理确认键。不要再叠加 tv-material 自带的缩放或边框。
 
 ## 9. 发布前检查清单
 
