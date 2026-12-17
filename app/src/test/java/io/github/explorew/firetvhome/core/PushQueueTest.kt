@@ -101,6 +101,39 @@ class PushQueueTest {
     }
 
     @Test
+    fun samePushTwiceIsOneCard() {
+        val first = PushQueue.apply(emptyList(), listOf(add("A", """{"title":"白夜行","year":2011}"""), add("B", """{"title":"归途"}""")))
+        val again = PushQueue.apply(
+            first.entries,
+            listOf(add("C", """{"title":"白夜行","ids":{"imdb":"tt1234567"},"note":"再推一次"}""", from = "muse")),
+        )
+        assertEquals(listOf("A", "B"), again.entries.map { it.id })
+        assertTrue(again.added.isEmpty())
+        val merged = again.entries[0]
+        assertEquals(2011, merged.year)
+        assertEquals("tt1234567", merged.imdb)
+        assertEquals("再推一次", merged.note)
+        assertEquals("muse", merged.from)
+    }
+
+    @Test
+    fun differentIdsOrYearsStaySeparate() {
+        val result = PushQueue.apply(
+            emptyList(),
+            listOf(
+                add("A", """{"title":"Dune","ids":{"imdb":"tt0087182"}}"""),
+                add("B", """{"title":"Dune","ids":{"imdb":"tt1160419"}}"""),
+                add("C", """{"title":"白夜","year":2019}"""),
+                add("D", """{"title":"白夜","year":2005}"""),
+                add("E", """{"title":"视频","url":"https://youtu.be/a"}"""),
+                add("F", """{"title":"视频","url":"https://youtu.be/b"}"""),
+                add("G", """{"title":"另一个名字","url":"https://youtu.be/a"}"""),
+            ),
+        )
+        assertEquals(listOf("F", "E", "D", "C", "B", "A"), result.entries.map { it.id })
+    }
+
+    @Test
     fun parsesConnectionCodes() {
         val token = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_"
         val parsed = HubConfig.parse("  https://hub.example.workers.dev/#$token \n")!!

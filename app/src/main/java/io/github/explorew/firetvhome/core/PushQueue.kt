@@ -59,6 +59,12 @@ object PushQueue {
                 "tv.queue.add" -> {
                     if (entries.any { it.id == m.id }) continue
                     val entry = parseAdd(m)?.copy(addedAt = now) ?: continue
+                    val existing = entries.firstOrNull { sameTitle(it, entry) }
+                    if (existing != null) {
+                        // Pushed again (maybe from another app): one card, moved to the front.
+                        entries = listOf(merge(existing, entry)) + (entries - existing)
+                        continue
+                    }
                     entries = listOf(entry) + entries
                     added += entry
                 }
@@ -94,6 +100,34 @@ object PushQueue {
             receivedAt = m.ts,
         )
     }
+
+    /**
+     * Whether two pushes mean the same thing. Links compare by link; otherwise matching
+     * IMDb/TMDB ids decide, and different ids mean different titles (remakes share names);
+     * without ids, the same normalized title and a compatible year.
+     */
+    fun sameTitle(a: QueueEntry, b: QueueEntry): Boolean {
+        if (a.url != null || b.url != null) return a.url == b.url
+        if (a.imdb != null && b.imdb != null) return a.imdb == b.imdb
+        if (a.tmdb != null && b.tmdb != null) return a.tmdb == b.tmdb
+        val title = SearchMatcher.normalize(a.title)
+        return title.isNotEmpty() && title == SearchMatcher.normalize(b.title) &&
+            (a.year == null || b.year == null || a.year == b.year)
+    }
+
+    /** Keeps the card (id, library match) and fills in what the newer push adds. */
+    private fun merge(old: QueueEntry, new: QueueEntry): QueueEntry = old.copy(
+        year = old.year ?: new.year,
+        imdb = old.imdb ?: new.imdb,
+        tmdb = old.tmdb ?: new.tmdb,
+        douban = old.douban ?: new.douban,
+        note = new.note ?: old.note,
+        from = new.from,
+        receivedAt = new.receivedAt,
+        addedAt = new.addedAt,
+        // New ids may match where the title didn't: look again soon.
+        matchedAt = if (old.libraryId == null && (new.imdb != null || new.tmdb != null)) 0L else old.matchedAt,
+    )
 
     /** Only https links to YouTube or Bilibili; anything else is dropped, never opened. */
     fun isAllowedLink(url: String): Boolean {
