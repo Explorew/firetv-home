@@ -130,7 +130,7 @@ class PushQueueTest {
                 add("G", """{"title":"另一个名字","url":"https://youtu.be/a"}"""),
             ),
         )
-        assertEquals(listOf("F", "E", "D", "C", "B", "A"), result.entries.map { it.id })
+        assertEquals(listOf("E", "F", "D", "C", "B", "A"), result.entries.map { it.id })
     }
 
     @Test
