@@ -182,7 +182,7 @@ private fun PairingView(onSubmit: (String) -> String?, onBack: () -> Unit, previ
         Column(Modifier.weight(1f)) {
             Eyebrow("推送")
             Spacer(Modifier.height(8.dp))
-            Text("让手机和 AI 把片子推到电视", style = MaterialTheme.typography.displaySmall.copy(fontSize = 36.sp), color = Palette.Text)
+            Text("把想看的片子推到电视", style = MaterialTheme.typography.displaySmall.copy(fontSize = 36.sp), color = Palette.Text)
             Spacer(Modifier.height(26.dp))
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 NumberedStep(1, "在 Mac 上按说明复制“连接码”")

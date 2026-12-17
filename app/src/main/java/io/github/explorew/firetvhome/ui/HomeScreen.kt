@@ -833,6 +833,8 @@ private fun MediaDetails(item: EmbyItem, logoUrl: String?) {
             item.isEpisode -> "剧集"
             item.type == "Series" -> "剧集"
             item.type == "Movie" -> "电影"
+            item.isPushedLink -> "推送的视频"
+            item.isPlaceholder -> "待看"
             else -> "Emby"
         },
     )
