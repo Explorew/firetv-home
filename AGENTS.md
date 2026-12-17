@@ -40,6 +40,7 @@ Fire TV（Fire OS 14 / Android 14）上的自制主页（launcher）。首页显
 | 测试 | `gradle :app:recordPaparazziDebug`：单元测试加截图 |
 | 发布 | GitHub Release `v<构建号>`，versionName 为 `0.1.<构建号>`。固定下载地址：`https://github.com/Explorew/firetv-home/releases/latest/download/firetv-home.apk` |
 | 外部依赖 | Emby 服务器（共享服务器，有限制，见 PROJECT.md）；Emby 客户端 App（深度链接 `embyatv://tv.emby.embyatv/play/{itemId}`，打开的是详情页） |
+| 推送 | 家庭消息中枢（私有仓库 `Explorew/home-hub`）的 `tv` 频道；电视在主页时每 60 秒取一次。实现见 `docs/ARCHITECTURE.md` 第 8 节 |
 
 ## 多 agent 协作
 

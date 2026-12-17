@@ -21,6 +21,8 @@
 5. 只在 `main` 上、并且已签名时：执行 `gh release create v<run_number> firetv-home.apk --latest`。
 6. 每次推送构建结束，都把结果写进一个分支的 `STATUS` 文件：`main` 写 `ci-log`，`ui/**` 写 `ci-log-ui`（内容是 `success 或 failure、提交、分支、run number`）。失败时还会附上 Gradle 输出的结尾、`e:` 开头的编译错误和测试结果（含签名口令的行会先去掉）。沙箱里读不到 Actions 日志，看这两个分支就知道构建是否通过、错在哪。
 
+**Pull request**（例如 `push-receiver` → `main`）也会跑完整的测试、截图和 release 构建，但不发布。同一个仓库里开的 PR，截图会强推到 `screenshots-pr` 分支：Actions 的 artifact 要从 Azure Blob 下载，沙箱访问不了，所以改用分支。用 REST 开 PR：`gh api repos/Explorew/firetv-home/pulls -f title=… -f head=<分支> -f base=main`（沙箱里 `gh pr create` 走 GraphQL，会被拒）；合并用 `gh api -X PUT repos/Explorew/firetv-home/pulls/<n>/merge -f merge_method=squash`。
+
 推到 `ui/**` 分支会跑完整的测试、截图和 release 构建，但不发布。大的界面改动先推到这样的分支，确认截图没问题，再快进合到 `main`。分支构建也会占用 run number，所以 `main` 上的版本号会跳号，但只增不减。
 
 Maven Central 在 CI 里曾经返回过 429（被限流），所以 `settings.gradle.kts` 里优先使用 Google 的镜像 `maven-central.storage-download.googleapis.com/maven2/`。
@@ -49,7 +51,7 @@ google-chrome --headless=new --no-sandbox --window-size=390,760 --force-device-s
 - 测试用的示例数据和图片：
   - 图片在 `app/src/test/resources/art/`，全部是原创图，没有真实片名或品牌，由 `tools/make_art.py` 生成（需要 pycairo 和 Noto CJK 字体）；
   - 示例数据是 lazy 加载的：如果在 companion 的 init 里解码图片，会在 Paparazzi 加载之前触发 `UnsatisfiedLinkError`；
-  - 收藏用的 id 以 `fav-` 开头，`art()` 会去掉这个前缀来复用同一张图。
+  - 收藏用的 id 以 `fav-` 开头，“待看”行里片库条目的 id 以 `q-` 开头，`art()` 会去掉这两个前缀来复用同一张图；推送占位卡的 id 以 `queue:` 开头，没有图。
 - 测试里的 `FakeActions`、`NoSettings`、`NoSearch` 实现了界面需要的全部接口。界面接口新增方法时，要同步更新它们。
 
 ## 5. 单元测试
@@ -58,7 +60,8 @@ google-chrome --headless=new --no-sandbox --window-size=390,760 --force-device-s
 - `ServerUrlTest`；
 - `CoreLogicTest`：FormCodec、HomeWindowMatcher、ReleaseVersion、Recommender；
 - `SearchTest`：Initials、SearchMatcher；
-- `RowEditsTest`。
+- `RowEditsTest`；
+- `PushQueueTest`：推送队列的增删、去重、上限、链接白名单、过期，以及连接码解析（`HubConfig.parse`）。
 
 改动这些逻辑时，一定要补充测试。
 

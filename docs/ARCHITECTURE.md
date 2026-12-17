@@ -140,10 +140,13 @@
 - **什么时候取**：`HomeViewModel.onResume()` 调一次 `syncPush()`；`MainActivity` 在 RESUMED 期间每 60 秒再调一次。离开主页后什么都不跑，没有后台服务。
 - **同步**（`PushRepository.sync`，有互斥锁）：最多翻 5 页，每页 100 条。每页先交给 `PushQueue.apply`，**写进文件以后**才 ack 这一页的游标（至少送达一次，不会丢）。之后对新条目匹配片库。
 - **匹配片库**：先按 IMDb 编号、再按 TMDB 编号（`AnyProviderIdEquals`），都不行再按片名完全相同（`SearchMatcher.normalize`）加年份相差不超过 1 年。没匹配上的 6 小时后重试；每次同步最多发 10 个 Emby 请求。链接不做匹配。
+- **去重**：先按消息 `id`（同一条消息可能收到两次）；再按内容（`PushQueue.sameTitle`）：链接比链接；两边都有 IMDb 或 TMDB 编号时比编号（编号不同就算不同的片，比如同名翻拍）；否则比规范化后的片名，年份要相同或者有一边缺失。重复的不新增卡片，而是把原来那张挪到最前面，并补上新消息里多出来的编号和备注，不弹提示。
+- **来源显示**：`from` 是中枢上的令牌名，电视映射成 `claude`→Claude、`chatgpt`→ChatGPT、`phone`→iPhone、`muse`→Muse，其他名字原样显示（`PushQueue.sourceLabel`）。行的副标题是“来自 Claude、iPhone”；新推送弹出“Claude 推来了《……》”，一次来了多条就弹“收到 N 条推送”。
 - **“待看”行**（`RowKind.QUEUE`，排第一）：匹配上的是正常的 `EmbyItem`；匹配不上的和链接是占位卡（`type` 为 `Queued` / `QueuedLink`，`id` 以 `queue:` 开头，没有图片地址）。在 Emby 里标记为看过的会自动移出；占位卡 30 天后过期。
 - **安全**：
   - 令牌只存加密后的形式，不进日志；Keystore 的密钥没了就要求重新配对。
   - 只认 `tv.queue.add` 和 `tv.queue.remove`，其他类型直接忽略。字段在电视端会再校验一遍。
   - 链接只接受 https 的 YouTube / B站 域名，只交给白名单里的 App 打开，不会用浏览器打开。
   - 推送永远不会自动播放、安装或改设置。
-- **配对**：设置 → 推送 → 二维码，打开 `PushSetupServer` 的页面，填“连接码”（`https://<中枢>#<令牌>`）。电视先用 `limit=1` 试取一次（不移动游标），成功才保存。用户步骤见共享笔记 `~/home-hub/hub/PUSH_SETUP.md`。
+- **配对**：设置 → 推送 → 二维码，打开 `PushSetupServer` 的页面，填“连接码”（`https://<中枢>#<令牌>`）。电视先用 `limit=1` 试取一次（不移动游标），成功才保存。用户步骤见共享笔记 `~/home-hub/hub/PUSH_SETUP.md`；每个客户端（Claude、ChatGPT、iPhone、Muse）怎么接中枢，见私有仓库 `Explorew/home-hub` 的 `docs/CLIENTS.md`。
+- **测试**：`PushQueueTest`（增删、去重、上限、链接白名单、过期、连接码解析）；截图场景 23 到 29 是“待看”行、两种长按菜单、设置里的推送行、配对页、状态页和出错状态。
