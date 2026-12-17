@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ExitToApp
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -86,6 +87,8 @@ data class SettingsUi(
     val restrictedCommand: String = "",
     val systemLabel: String = "",
     val enabling: Boolean = false,
+    /** Home-hub pairing, for the 推送 row. */
+    val push: PushStatus = PushStatus(paired = false),
 )
 
 interface SettingsActions {
@@ -111,6 +114,7 @@ fun SettingsRoute(
     onBack: () -> Unit,
     onPhoneLogin: () -> Unit,
     onManualLogin: () -> Unit,
+    onOpenPush: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val prefs = remember { Prefs(context) }
@@ -130,7 +134,7 @@ fun SettingsRoute(
     var enabling by remember { mutableStateOf(false) }
     val events by Diagnostics.events.collectAsState()
     val clients = remember(tick / 20) { EmbyLauncher.detectClients(context) }
-    val ui = remember(tick, events, enabling, clients) {
+    val ui = remember(tick, events, enabling, clients, state.pushPairCount) {
         SettingsUi(
             serviceEnabled = RedirectControl.isServiceEnabled(context),
             serviceRunning = RedirectControl.isServiceRunning(context),
@@ -145,6 +149,7 @@ fun SettingsRoute(
             restrictedCommand = RedirectControl.adbRestrictedCommand(context),
             systemLabel = RedirectControl.systemLabel,
             enabling = enabling,
+            push = readPushStatus(context, state),
         )
     }
     val actions = remember(vm) {
@@ -202,7 +207,7 @@ fun SettingsRoute(
             }
         }
     }
-    SettingsScreen(state, ui, actions, onBack, onPhoneLogin, onManualLogin)
+    SettingsScreen(state, ui, actions, onBack, onPhoneLogin, onManualLogin, onOpenPush)
 }
 
 @Composable
@@ -213,6 +218,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onPhoneLogin: () -> Unit,
     onManualLogin: () -> Unit,
+    onOpenPush: () -> Unit = {},
 ) {
     SafeBackHandler { onBack() }
     var confirmLogout by remember { mutableStateOf(false) }
@@ -303,6 +309,32 @@ fun SettingsScreen(
                             },
                         )
                     }
+                }
+
+                // ---- Push --------------------------------------------------------------------
+                item { Header("推送") }
+                item {
+                    SettingRow(
+                        title = "推送到电视",
+                        icon = Icons.AutoMirrored.Outlined.Send,
+                        value = when {
+                            !ui.push.paired -> "未连接"
+                            ui.push.lastError != null -> "连接有问题"
+                            else -> "已连接"
+                        },
+                        valueColor = when {
+                            !ui.push.paired -> Palette.TextMuted
+                            ui.push.lastError != null -> Palette.Warning
+                            else -> Palette.Success
+                        },
+                        description = if (ui.push.paired) {
+                            "手机和 AI 推来的片子会进首页的“待看” · 按确认键查看"
+                        } else {
+                            "让 iPhone、Claude 把想看的片子推到电视 · 按确认键配对"
+                        },
+                        onClick = onOpenPush,
+                        previewKey = "setting:push",
+                    )
                 }
 
                 // ---- Home button -------------------------------------------------------------

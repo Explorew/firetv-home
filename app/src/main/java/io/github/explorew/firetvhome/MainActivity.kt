@@ -10,9 +10,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.explorew.firetvhome.redirect.HomeRedirectService
 import io.github.explorew.firetvhome.redirect.RedirectControl
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import io.github.explorew.firetvhome.ui.AppRoot
 import io.github.explorew.firetvhome.ui.FireTvHomeTheme
@@ -44,6 +47,15 @@ class MainActivity : ComponentActivity() {
             addDataScheme("package")
         }
         ContextCompat.registerReceiver(this, packageChanges, filter, ContextCompat.RECEIVER_EXPORTED)
+        // New pushes arrive while the home screen is in front; nothing runs once it's left.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    delay(PUSH_POLL_MS)
+                    vm.syncPush()
+                }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -65,5 +77,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_FROM_HOME_BUTTON = "from_home_button"
+        private const val PUSH_POLL_MS = 60_000L
     }
 }

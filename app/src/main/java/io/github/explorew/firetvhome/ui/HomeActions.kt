@@ -29,6 +29,8 @@ interface HomeActions {
     fun setFavorite(item: EmbyItem, favorite: Boolean)
     fun setPlayed(item: EmbyItem, played: Boolean)
     fun dismiss(item: EmbyItem)
+    /** Removes a card from the 待看 (push) row. */
+    fun removeFromQueue(item: EmbyItem)
     fun openSeries(item: EmbyItem): Boolean
     fun openAppInfo(app: AppEntry): Boolean
     fun uninstall(app: AppEntry): Boolean
@@ -40,11 +42,18 @@ interface HomeActions {
 class ViewModelHomeActions(private val vm: HomeViewModel, private val context: Context) : HomeActions {
     private val prefs = Prefs(context)
 
-    override fun posterUrl(item: EmbyItem, heightPx: Int) = vm.emby.posterUrl(item, heightPx)
-    override fun thumbUrl(item: EmbyItem, widthPx: Int) = vm.emby.thumbUrl(item, widthPx)
-    override fun backdropUrl(item: EmbyItem, widthPx: Int) = vm.emby.backdropUrl(item, widthPx)
-    override fun logoUrl(item: EmbyItem, heightPx: Int) = vm.emby.logoUrl(item, heightPx)
-    override fun openItem(item: EmbyItem) = EmbyLauncher.open(context, item, prefs)
+    // Pushed placeholders (not in the library) have no Emby artwork.
+    override fun posterUrl(item: EmbyItem, heightPx: Int) = if (item.isPlaceholder) null else vm.emby.posterUrl(item, heightPx)
+    override fun thumbUrl(item: EmbyItem, widthPx: Int) = if (item.isPlaceholder) null else vm.emby.thumbUrl(item, widthPx)
+    override fun backdropUrl(item: EmbyItem, widthPx: Int) = if (item.isPlaceholder) null else vm.emby.backdropUrl(item, widthPx)
+    override fun logoUrl(item: EmbyItem, heightPx: Int) = if (item.isPlaceholder) null else vm.emby.logoUrl(item, heightPx)
+    override fun openItem(item: EmbyItem): Boolean {
+        if (item.isPlaceholder) {
+            vm.openPlaceholder(item)
+            return true
+        }
+        return EmbyLauncher.open(context, item, prefs)
+    }
     override fun openApp(app: AppEntry) = AppsRepository.launch(context, app.packageName)
     override fun openSystemSettings() = AppsRepository.openSystemSettings(context)
     override fun isPinned(packageName: String) = vm.isPinned(packageName)
@@ -54,6 +63,7 @@ class ViewModelHomeActions(private val vm: HomeViewModel, private val context: C
     override fun setFavorite(item: EmbyItem, favorite: Boolean) = vm.setFavorite(item, favorite)
     override fun setPlayed(item: EmbyItem, played: Boolean) = vm.setPlayed(item, played)
     override fun dismiss(item: EmbyItem) = vm.dismiss(item)
+    override fun removeFromQueue(item: EmbyItem) = vm.removeFromQueue(item)
     override fun openSeries(item: EmbyItem): Boolean {
         val seriesId = item.seriesId ?: return false
         return EmbyLauncher.open(context, item.copy(id = seriesId, type = "Series"), prefs)

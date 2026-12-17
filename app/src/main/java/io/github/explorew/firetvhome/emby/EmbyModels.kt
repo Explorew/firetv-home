@@ -59,6 +59,12 @@ data class EmbyItem(
 
     val isFavorite: Boolean get() = userData?.isFavorite == true
 
+    /** A pushed 待看 card for something that isn't an Emby item (see push/PushRepository). */
+    val isPlaceholder: Boolean get() = type == "Queued" || type == "QueuedLink"
+
+    /** A pushed YouTube / Bilibili link (opens in that app). */
+    val isPushedLink: Boolean get() = type == "QueuedLink"
+
     fun withUserData(change: (UserData) -> UserData): EmbyItem = copy(userData = change(userData ?: UserData()))
 
     /** Show name for episodes, the item's own name otherwise. */

@@ -22,7 +22,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.explorew.firetvhome.HomeViewModel
 import io.github.explorew.firetvhome.SearchViewModel
 
-enum class Screen { HOME, SEARCH, SETTINGS, PHONE_LOGIN, MANUAL_LOGIN }
+enum class Screen { HOME, SEARCH, SETTINGS, PHONE_LOGIN, MANUAL_LOGIN, PUSH_SETUP }
 
 @Composable
 fun AppRoot(vm: HomeViewModel, homeSignal: Int) {
@@ -65,6 +65,12 @@ fun AppRoot(vm: HomeViewModel, homeSignal: Int) {
                     onBack = { screen = Screen.HOME },
                     onPhoneLogin = { screen = Screen.PHONE_LOGIN },
                     onManualLogin = { screen = Screen.MANUAL_LOGIN },
+                    onOpenPush = { screen = Screen.PUSH_SETUP },
+                )
+                Screen.PUSH_SETUP -> PushSetupRoute(
+                    state = state,
+                    vm = vm,
+                    onBack = { screen = Screen.SETTINGS },
                 )
                 Screen.PHONE_LOGIN -> PhoneLoginScreen(
                     loginCount = state.loginCount,

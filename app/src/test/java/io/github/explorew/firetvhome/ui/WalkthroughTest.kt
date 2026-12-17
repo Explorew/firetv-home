@@ -27,6 +27,9 @@ import io.github.explorew.firetvhome.emby.EmbyItem
 import io.github.explorew.firetvhome.emby.UserData
 import io.github.explorew.firetvhome.setup.PhoneSearchServer
 import io.github.explorew.firetvhome.setup.PhoneSetupServer
+import io.github.explorew.firetvhome.setup.PushSetupServer
+import io.github.explorew.firetvhome.core.QueueEntry
+import io.github.explorew.firetvhome.push.PushRepository
 import io.github.explorew.firetvhome.update.UpdateInfo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -120,7 +123,7 @@ class WalkthroughTest {
     }
 
     @Test
-    fun settings10HomeButton() = snap("10_settings_home_button", focus = "setting:takeover", scroll = 6) {
+    fun settings10HomeButton() = snap("10_settings_home_button", focus = "setting:takeover", scroll = 8) {
         val restricted = settingsUi.copy(
             serviceEnabled = false,
             serviceRunning = false,
@@ -138,6 +141,46 @@ class WalkthroughTest {
     @Test
     fun login12Manual() = snap("12_manual_login", focus = "field:服务器地址") {
         ManualLoginScreen({ _, _, _ -> null }, {}, {})
+    }
+
+    // ---- push (待看) ----------------------------------------------------------------------
+
+    @Test
+    fun push23QueueRow() = home("23_home_queue_row", queued, focus = "item:queue:q1")
+
+    @Test
+    fun push24QueueMenu() = home("24_queue_link_menu", queued, focus = "menu:open", menu = "item:queue:q2")
+
+    @Test
+    fun push25QueuedLibraryMenu() = home("25_queue_library_menu", queued, focus = "menu:unqueue", menu = "item:q-l6")
+
+    @Test
+    fun push26Settings() = snap("26_settings_push", focus = "setting:push", scroll = 6) {
+        val paired = settingsUi.copy(push = PushStatus(paired = true, host = "home-hub.example.workers.dev", lastSyncAt = INDEX_TIME))
+        SettingsScreen(library, paired, NoSettings, {}, {}, {})
+    }
+
+    @Test
+    fun push27Pair() = snap("27_push_pairing") {
+        PushSetupScreen(PushStatus(paired = false), 0, { null }, {}, {}, previewUrl = "http://192.168.1.23:8767/?t=k7m2qx9p4hw3")
+    }
+
+    @Test
+    fun push28Status() = snap("28_push_status") {
+        PushSetupScreen(
+            PushStatus(paired = true, host = "home-hub.example.workers.dev", lastSyncAt = INDEX_TIME - 120_000, queued = 4),
+            0, { null }, {}, {},
+            now = INDEX_TIME,
+        )
+    }
+
+    @Test
+    fun push29StatusError() = snap("29_push_status_error") {
+        PushSetupScreen(
+            PushStatus(paired = true, host = "home-hub.example.workers.dev", lastSyncAt = INDEX_TIME - 7_200_000, lastError = "密钥不对，或者已经被作废"),
+            0, { null }, {}, {},
+            now = INDEX_TIME,
+        )
     }
 
     // ---- search ---------------------------------------------------------------------------
@@ -206,6 +249,10 @@ class WalkthroughTest {
         File(dir, "phone_error.html").writeText(server.formPage("用户名或密码不对", "https://emby.example.com", "xiaowang"))
         File(dir, "phone_done.html").writeText(server.donePage())
         File(dir, "phone_search.html").writeText(PhoneSearchServer { }.inputPage())
+        val push = PushSetupServer { null }
+        File(dir, "push_form.html").writeText(push.formPage())
+        File(dir, "push_error.html").writeText(push.formPage("密钥不对，或者已经被作废"))
+        File(dir, "push_done.html").writeText(push.donePage())
     }
 
     // ---- helpers --------------------------------------------------------------------------
@@ -229,7 +276,7 @@ class WalkthroughTest {
     }
 
     private object FakeActions : HomeActions {
-        private fun art(kind: String, id: String) = "art://$kind/${id.removePrefix("fav-")}".takeIf { it in images }
+        private fun art(kind: String, id: String) = "art://$kind/${id.removePrefix("fav-").removePrefix("q-")}".takeIf { it in images }
         override fun posterUrl(item: EmbyItem, heightPx: Int) = art("poster", item.id)
         override fun thumbUrl(item: EmbyItem, widthPx: Int) = art("thumb", item.id) ?: art("backdrop", item.id)
         override fun backdropUrl(item: EmbyItem, widthPx: Int) = art("backdrop", item.id)
@@ -244,6 +291,7 @@ class WalkthroughTest {
         override fun setFavorite(item: EmbyItem, favorite: Boolean) = Unit
         override fun setPlayed(item: EmbyItem, played: Boolean) = Unit
         override fun dismiss(item: EmbyItem) = Unit
+        override fun removeFromQueue(item: EmbyItem) = Unit
         override fun openSeries(item: EmbyItem) = true
         override fun openAppInfo(app: AppEntry) = true
         override fun uninstall(app: AppEntry) = true
@@ -388,6 +436,19 @@ class WalkthroughTest {
         }
 
         val library by lazy { libraryState() }
+
+        /** A 待看 row: two pushes not in the library (one a video link) and two that matched. */
+        val queued by lazy {
+            fun entry(id: String, title: String, from: String, year: Int? = null, url: String? = null, note: String? = null) =
+                QueueEntry(id = id, title = title, year = year, url = url, note = note, from = from, receivedAt = "2026-12-16T05:00:00.000Z")
+            val items = listOf(
+                PushRepository.placeholder(entry("q1", "冬天的信", "claude", year = 2019, note = "节奏慢但很美，适合周末晚上")),
+                latest[5].copy(id = "q-l6"),
+                PushRepository.placeholder(entry("q2", "十分钟看懂黑洞", "phone", url = "https://www.youtube.com/watch?v=example")),
+                recommended[3].copy(id = "q-r4"),
+            )
+            library.copy(rows = listOf(MediaRow(RowKind.QUEUE, "待看", items, subtitle = "来自 Claude、iPhone")) + library.rows)
+        }
 
         private fun libraryState() = HomeState(
             loggedIn = true,

@@ -126,7 +126,8 @@ private sealed interface Spotlight {
 /** What the long-press menu is open for. */
 @Immutable
 internal sealed interface MenuTarget {
-    data class Media(val item: EmbyItem, val allowDismiss: Boolean) : MenuTarget
+    /** [queued]: the card is in the 待看 (push) row and can be removed from it. */
+    data class Media(val item: EmbyItem, val allowDismiss: Boolean, val queued: Boolean = false) : MenuTarget
     data class App(val app: AppEntry) : MenuTarget
 }
 
@@ -362,7 +363,7 @@ fun HomeScreen(
                             },
                             onFocus = { focused = Spotlight.Media(it) },
                             onClick = openItem,
-                            onMenu = { menu = MenuTarget.Media(it, row.kind.allowsDismiss) },
+                            onMenu = { menu = MenuTarget.Media(it, row.kind.allowsDismiss, row.kind == RowKind.QUEUE) },
                         )
                     }
                 }
@@ -417,7 +418,9 @@ internal fun ItemMenu(
     onDismiss: () -> Unit,
 ) {
     when (target) {
-        is MenuTarget.Media -> {
+        is MenuTarget.Media -> if (target.item.isPlaceholder) {
+            PlaceholderMenu(target.item, actions, widePx, onOpen, onDismiss)
+        } else {
             val item = target.item
             val art = actions.thumbUrl(item, widePx) ?: actions.backdropUrl(item, widePx)
             ActionMenu(
@@ -445,6 +448,9 @@ internal fun ItemMenu(
                         add(
                             MenuAction("dismiss", "不感兴趣", Icons.Outlined.Close, "不再推荐") { actions.dismiss(item) },
                         )
+                    }
+                    if (target.queued) {
+                        add(MenuAction("unqueue", "从待看移除", Icons.Outlined.Close) { actions.removeFromQueue(item) })
                     }
                 },
             )
@@ -479,11 +485,35 @@ internal fun ItemMenu(
     }
 }
 
+/** Menu for a pushed 待看 card that isn't in the Emby library (a video link or a missing title). */
+@Composable
+private fun PlaceholderMenu(
+    item: EmbyItem,
+    actions: HomeActions,
+    widePx: Int,
+    onOpen: (EmbyItem) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ActionMenu(
+        eyebrow = if (item.isPushedLink) "推送的视频" else "待看",
+        title = item.displayTitle,
+        subtitle = item.year?.toString(),
+        onDismiss = onDismiss,
+        artwork = { RemoteImage(actions.thumbUrl(item, widePx), item.displayTitle, 192.dp, 108.dp, Modifier.fillMaxSize()) },
+        actions = buildList {
+            if (item.isPushedLink) add(MenuAction("open", "打开视频", Icons.Outlined.PlayArrow) { onOpen(item) })
+            add(MenuAction("unqueue", "从待看移除", Icons.Outlined.Close) { actions.removeFromQueue(item) })
+        },
+    )
+}
+
 private fun previewMenu(key: String?, state: HomeState): MenuTarget? {
     if (key == null) return null
     if (key.startsWith("item:")) {
         val id = key.removePrefix("item:")
-        for (row in state.rows) row.items.firstOrNull { it.id == id }?.let { return MenuTarget.Media(it, row.kind.allowsDismiss) }
+        for (row in state.rows) {
+            row.items.firstOrNull { it.id == id }?.let { return MenuTarget.Media(it, row.kind.allowsDismiss, row.kind == RowKind.QUEUE) }
+        }
     }
     if (key.startsWith("app:")) {
         val pkg = key.removePrefix("app:")
@@ -803,6 +833,8 @@ private fun MediaDetails(item: EmbyItem, logoUrl: String?) {
             item.isEpisode -> "剧集"
             item.type == "Series" -> "剧集"
             item.type == "Movie" -> "电影"
+            item.isPushedLink -> "推送的视频"
+            item.isPlaceholder -> "待看"
             else -> "Emby"
         },
     )
