@@ -14,6 +14,7 @@
 │   ├── HomeWindowMatcher  判断一个窗口是不是“亚马逊主页”（排除设置、搜索、弹窗等）
 │   ├── ReleaseVersion  从 Release 标签 v<N> 解析出版本号
 │   ├── Recommender     多组推荐结果轮流穿插
+│   ├── PushQueue       “待看”队列的纯规则：QueueEntry、增删、去重、上限 60 条、链接白名单、30 天过期、提示文字
 │   ├── Initials        拼音首字母（多音字最多 8 种组合；英文单词取首字母；数字保留；全角转半角）
 │   └── SearchMatcher   索引条目 IndexedTitle 和打分规则（见下）
 ├── data/
@@ -26,6 +27,11 @@
 │   ├── EmbyClient      所有 Emby 接口调用（见下）
 │   ├── EmbyLauncher    检测有哪些 Emby 客户端，并按顺序尝试打开深度链接
 │   └── EmbyModels      EmbyItem、UserData、Recommendations……
+├── push/               推送接收端（见第 8 节）
+│   ├── HubClient       中枢的 tv 频道：取消息、ack、配对时试连
+│   ├── HubConfig       配对信息：中枢地址放 Prefs，令牌用 SecretBox 加密后放 Prefs；解析“连接码”
+│   ├── SecretBox       Android Keystore 里的 AES-GCM 密钥（别名 firetvhome.hub）
+│   └── PushRepository  同步、匹配片库、“待看”行、占位卡、打开链接；队列存 filesDir/push_queue.json
 ├── redirect/           Home 键接管（详见 HOME_TAKEOVER.md）
 │   ├── HomeRedirectService  无障碍服务
 │   ├── RedirectControl      开启、检测、恢复接管；生成 adb 命令；系统版本标签
@@ -34,6 +40,7 @@
 │   ├── LanServer           通用的局域网 HTTP 小服务器（带一次性 token、页面样式）
 │   ├── PhoneSetupServer    手机扫码登录，端口 8765
 │   ├── PhoneSearchServer   手机输入搜索，端口 8766（输入停 250ms 后提交，等中文输入法确认后才发）
+│   ├── PushSetupServer     推送配对，端口 8767（一个“连接码”输入框）
 │   └── QrCode              zxing 生成二维码
 ├── update/Updater      查 GitHub 最新 Release → 下载（带进度）→ 通过 FileProvider 安装（必要时先引导开启“允许安装未知应用”）
 └── ui/                 Compose for TV 界面（见第 5 节）
@@ -46,7 +53,7 @@
   - 内容行：90 秒；
   - 检查更新：6 小时；
   - 推荐：单独缓存 6 小时，存在 `Prefs.recommendationsJson` 里。
-- 内容行的顺序：继续观看、接着看下一集、我的收藏（标题“我的收藏”）、为你推荐、最近添加。被点过“不感兴趣”的片子会被过滤掉。
+- 内容行的顺序：待看（有推送时才有）、继续观看、接着看下一集、我的收藏（标题“我的收藏”）、为你推荐、最近添加。被点过“不感兴趣”的片子会被过滤掉。
 - 内容行整体缓存在 `filesDir/rows_cache.json`，冷启动时先显示缓存。
 - 收藏、看过、不感兴趣都是**乐观更新**：先由 `RowEdits` 改界面，再调接口，失败就回滚并弹出提示（toast，通过 `messages` 这个 SharedFlow 发出）。
 - 登录或退出时会清空搜索索引（`SearchIndex.clear`）。
@@ -110,6 +117,7 @@
 - 偏好：`embyClientPackage`、`favoriteApps`（固定的应用）、`showBackdrops`
 - 接管：`redirectEnabled`、`redirectPausedUntil`、`bootLaunchedFor`
 - 推荐：`recommendationsJson`、`recommendationsTime`、`dismissedIds`（最多 500 个）
+- 推送：`hubUrl`、`hubTokenSealed`（Keystore 加密后的令牌，不是明文）、`hubLastSyncAt`、`hubLastError`
 - 其他：`recentSearches`（最多 8 条）、`lastCrashAt`
 
 ## 7. 权限（Manifest）
@@ -123,3 +131,18 @@
 | `RECEIVE_BOOT_COMPLETED` | 开机后恢复接管 |
 
 另外还有：一个无障碍服务（只监听亚马逊启动器），一个 FileProvider（`${applicationId}.files`，只开放 `cache/updates/`）。
+
+## 8. 推送接收端（`push/`）
+
+中枢的接口和消息格式见私有仓库 `Explorew/home-hub` 的 `docs/DESIGN.md`（第 5.1、6、7 节）。
+
+- **什么时候取**：`HomeViewModel.onResume()` 调一次 `syncPush()`；`MainActivity` 在 RESUMED 期间每 60 秒再调一次。离开主页后什么都不跑，没有后台服务。
+- **同步**（`PushRepository.sync`，有互斥锁）：最多翻 5 页，每页 100 条。每页先交给 `PushQueue.apply`，**写进文件以后**才 ack 这一页的游标（至少送达一次，不会丢）。之后对新条目匹配片库。
+- **匹配片库**：先按 IMDb 编号、再按 TMDB 编号（`AnyProviderIdEquals`），都不行再按片名完全相同（`SearchMatcher.normalize`）加年份相差不超过 1 年。没匹配上的 6 小时后重试；每次同步最多发 10 个 Emby 请求。链接不做匹配。
+- **“待看”行**（`RowKind.QUEUE`，排第一）：匹配上的是正常的 `EmbyItem`；匹配不上的和链接是占位卡（`type` 为 `Queued` / `QueuedLink`，`id` 以 `queue:` 开头，没有图片地址）。在 Emby 里标记为看过的会自动移出；占位卡 30 天后过期。
+- **安全**：
+  - 令牌只存加密后的形式，不进日志；Keystore 的密钥没了就要求重新配对。
+  - 只认 `tv.queue.add` 和 `tv.queue.remove`，其他类型直接忽略。字段在电视端会再校验一遍。
+  - 链接只接受 https 的 YouTube / B站 域名，只交给白名单里的 App 打开，不会用浏览器打开。
+  - 推送永远不会自动播放、安装或改设置。
+- **配对**：设置 → 推送 → 二维码，打开 `PushSetupServer` 的页面，填“连接码”（`https://<中枢>#<令牌>`）。电视先用 `limit=1` 试取一次（不移动游标），成功才保存。用户步骤见共享笔记 `~/home-hub/hub/PUSH_SETUP.md`。
