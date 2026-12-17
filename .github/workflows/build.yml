@@ -95,27 +95,32 @@ jobs:
             --notes "Build $VERSION_NAME from ${GITHUB_SHA::7}" \
             --latest
 
-      # Actions logs need a token to read, so a failed build also leaves the end of its
-      # Gradle output on the ci-log branch. Lines that contain the signing passphrase are dropped.
-      - name: Publish failure log
-        if: failure() && github.event_name == 'push'
+      # Actions logs need a token to read, so every push build leaves its result (and, when it
+      # failed, the end of its Gradle output) on a branch: ci-log for main, ci-log-ui for ui/**.
+      # Lines that contain the signing passphrase are dropped.
+      - name: Publish build result
+        if: always() && github.event_name == 'push'
         env:
           TOKEN: ${{ github.token }}
+          RESULT: ${{ job.status }}
         run: |
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then target=ci-log; else target=ci-log-ui; fi
           out=$(mktemp -d)
-          scrub() { if [ -n "$SIGNING_PASSPHRASE" ]; then grep -vF -- "$SIGNING_PASSPHRASE"; else cat; fi; }
-          for f in "$RUNNER_TEMP"/gradle-*.log; do
-            [ -f "$f" ] || continue
-            grep -E "^e: |^w: .*(deprecat|unused)|FAILED|What went wrong|Exception|error:|Caused by" "$f" | head -n 400 | scrub > "$out/errors-$(basename "$f" .log).txt" || true
-            tail -n 300 "$f" | scrub > "$out/$(basename "$f")"
-          done
-          mkdir -p "$out/test-results"
-          cp app/build/test-results/testDebugUnitTest/*.xml "$out/test-results/" 2>/dev/null || true
-          echo "${GITHUB_SHA} ${GITHUB_REF_NAME} run ${GITHUB_RUN_NUMBER}" > "$out/COMMIT"
+          echo "${RESULT} ${GITHUB_SHA} ${GITHUB_REF_NAME} run ${GITHUB_RUN_NUMBER}" > "$out/STATUS"
+          if [ "$RESULT" != "success" ]; then
+            scrub() { if [ -n "$SIGNING_PASSPHRASE" ]; then grep -vF -- "$SIGNING_PASSPHRASE"; else cat; fi; }
+            for f in "$RUNNER_TEMP"/gradle-*.log; do
+              [ -f "$f" ] || continue
+              grep -E "^e: |^w: .*(deprecat|unused)|FAILED|What went wrong|Exception|error:|Caused by" "$f" | head -n 400 | scrub > "$out/errors-$(basename "$f" .log).txt" || true
+              tail -n 300 "$f" | scrub > "$out/$(basename "$f")"
+            done
+            mkdir -p "$out/test-results"
+            cp app/build/test-results/testDebugUnitTest/*.xml "$out/test-results/" 2>/dev/null || true
+          fi
           cd "$out"
-          git init -q -b ci-log
+          git init -q -b "$target"
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
           git add -A
-          git commit -q -m "Failed build of ${GITHUB_SHA::7} (${GITHUB_REF_NAME})"
-          git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-log
+          git commit -q -m "Build ${RESULT}: ${GITHUB_SHA::7} (${GITHUB_REF_NAME})"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$target"

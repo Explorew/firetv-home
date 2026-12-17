@@ -1,12 +1,9 @@
 package io.github.explorew.firetvhome.ui
 
 import android.widget.Toast
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,14 +11,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -29,8 +24,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -41,26 +34,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
+import androidx.compose.ui.unit.em
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.Border
-import androidx.tv.material3.Card
-import androidx.tv.material3.CardDefaults
-import androidx.tv.material3.Icon
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.explorew.firetvhome.IndexStatus
 import io.github.explorew.firetvhome.InputMode
@@ -71,6 +57,7 @@ import io.github.explorew.firetvhome.setup.LanServer
 import io.github.explorew.firetvhome.setup.PhoneSearchServer
 import io.github.explorew.firetvhome.setup.QrCode
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -124,13 +111,17 @@ fun SearchRoute(vm: SearchViewModel, home: HomeActions, onBack: () -> Unit) {
 }
 
 private val KEY_ROWS = listOf("ABCDEF", "GHIJKL", "MNOPQR", "STUVWX", "YZ0123", "456789")
-private val KeyWidth = 38.dp
-private val KeyHeight = 32.dp
+private val KeySize = 38.dp
 private val KeyGap = 5.dp
-private val KeyboardWidth = KeyWidth * 6 + KeyGap * 5
-private const val GRID_COLUMNS = 5
-private val ResultWidth = 92.dp
-private val ResultHeight = 138.dp
+private val KeyboardWidth = KeySize * 6 + KeyGap * 5
+private val PageEdge = 56.dp
+private val ContentTop = 98.dp
+private val ResultsStart = 380.dp
+private const val GRID_COLUMNS = 3
+private val ResultWidth = 130.dp
+private val ResultHeight = 195.dp
+private val ResultGap = 20.dp
+private val ChipShape = RoundedCornerShape(16.dp)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -169,119 +160,158 @@ fun SearchScreen(
     }
 
     val focusMemory = remember { FocusMemory() }
-    // The menu took focus away; give it back to the result it was opened from.
+    // The menu took focus away: give it back to the result it was opened from.
     LaunchedEffect(menu == null) {
-        if (menu == null) focusMemory.restore()
+        if (menu == null && focusMemory.last != null && !focusMemory.restore()) {
+            runCatching { firstKey.requestFocus() }
+        }
     }
 
     CompositionLocalProvider(LocalFocusMemory provides focusMemory) {
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Palette.Background),
-    ) {
-        Row(
+        Box(
             Modifier
                 .fillMaxSize()
-                .padding(start = 52.dp, top = 34.dp, end = 34.dp),
+                .background(Palette.Background),
         ) {
-            // ---- left: query + input ---------------------------------------------------
-            Column(Modifier.width(KeyboardWidth)) {
-                Text("搜索", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = Palette.Accent)
-                Spacer(Modifier.height(8.dp))
-                QueryBox(state.query)
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(KeyGap)) {
-                    ModeTab("首字母", state.mode == InputMode.INITIALS, "tab:initials") { actions.setMode(InputMode.INITIALS) }
-                    ModeTab("手机输入", state.mode == InputMode.PHONE, "tab:phone") { actions.setMode(InputMode.PHONE) }
-                }
+            PageClock()
+            PageTitle("搜索", Modifier.padding(start = PageEdge, top = 30.dp))
+
+            // ---- left: what you typed, and how to type ----------------------------------------
+            Column(
+                Modifier
+                    .padding(start = PageEdge, top = ContentTop)
+                    .width(KeyboardWidth),
+            ) {
+                QueryLine(state.query)
                 Spacer(Modifier.height(14.dp))
+                ModeSwitch(state.mode, actions::setMode)
+                Spacer(Modifier.height(16.dp))
                 if (state.mode == InputMode.INITIALS) {
                     InitialsKeyboard(actions, firstKey)
                 } else {
                     PhonePanel(phoneUrl)
                 }
-                Spacer(Modifier.weight(1f))
-                IndexLine(state.index, actions)
             }
-            Spacer(Modifier.width(34.dp))
 
-            // ---- right: results ----------------------------------------------------------
-            Column(Modifier.weight(1f)) {
+            // ---- right: results -------------------------------------------------------------
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(start = ResultsStart, top = ContentTop, end = PageEdge, bottom = 44.dp),
+            ) {
                 when {
                     state.person != null -> PersonResults(state, home, posterPx, open, onMenu = { menu = MenuTarget.Media(it, false) }, actions)
                     state.query.isBlank() -> EmptyState(state, actions)
                     else -> Results(state, home, posterPx, open, onMenu = { menu = MenuTarget.Media(it, false) }, actions)
                 }
             }
-        }
 
-        menu?.let { target ->
-            val widePx = with(density) { 228.dp.roundToPx() }
-            ItemMenu(
-                target = target,
-                actions = home,
-                posterPx = posterPx,
-                widePx = widePx,
-                onOpen = open,
-                onPinChanged = { _, _ -> },
-                onDismiss = { menu = null },
+            IndexLine(
+                state.index,
+                actions,
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = ResultsStart, bottom = 18.dp),
             )
+
+            menu?.let { target ->
+                ItemMenu(
+                    target = target,
+                    actions = home,
+                    posterPx = posterPx,
+                    widePx = with(density) { CardSizes.WideWidth.roundToPx() },
+                    onOpen = open,
+                    onPinChanged = { _, _ -> },
+                    onDismiss = { menu = null },
+                )
+            }
         }
-    }
     }
 }
 
 // ---- left column ------------------------------------------------------------------------
 
+/** Initials read better in capitals; Chinese typed on the phone is shown as typed. */
+private fun shownQuery(query: String): String = if (query.hasCjk()) query else query.uppercase()
+
 @Composable
-private fun QueryBox(query: String) {
+private fun QueryLine(query: String) {
     Row(
         Modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Palette.Surface.copy(alpha = 0.85f))
-            .border(1.dp, Palette.Outline, RoundedCornerShape(14.dp))
-            .padding(horizontal = 16.dp),
+            .height(46.dp)
+            .drawBehind {
+                val y = size.height - 0.5.dp.toPx()
+                drawLine(Color.White.copy(alpha = 0.3f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Outlined.Search, contentDescription = null, tint = Palette.TextMuted, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(12.dp))
         if (query.isEmpty()) {
-            Text("片名拼音首字母，如 SHZJ", style = MaterialTheme.typography.bodyLarge, color = Palette.TextFaint, maxLines = 1)
+            Text("片名首字母", style = TvType.QueryHint, color = Color.White.copy(alpha = 0.35f), maxLines = 1)
         } else {
-            // Initials read better in capitals; Chinese from the phone is shown as typed.
-            val shown = if (query.any { it.code > 0x2E80 }) query else query.uppercase()
+            val shown = shownQuery(query)
             Text(
                 text = shown,
-                style = MaterialTheme.typography.titleLarge.copy(letterSpacing = 1.sp),
+                style = if (shown.length <= 7) TvType.QueryText.copy(letterSpacing = 0.14.em) else TvType.QuerySmall,
                 color = Palette.Text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            Box(
-                Modifier
-                    .padding(start = 3.dp)
-                    .width(2.dp)
-                    .height(24.dp)
-                    .background(Palette.Accent),
-            )
         }
+        Box(
+            Modifier
+                .padding(start = 3.dp)
+                .size(2.dp, 32.dp)
+                .background(Color.White),
+        )
     }
 }
 
 @Composable
-private fun ModeTab(label: String, selected: Boolean, previewKey: String, onClick: () -> Unit) {
-    KeyCap(
-        label = label,
-        onClick = onClick,
-        width = (KeyboardWidth - KeyGap) / 2,
-        height = 34.dp,
-        selected = selected,
-        previewKey = previewKey,
-    )
+private fun ModeSwitch(mode: InputMode, onMode: (InputMode) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(20.dp))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        ModeTab("首字母", mode == InputMode.INITIALS, "tab:initials", Modifier.weight(1f)) { onMode(InputMode.INITIALS) }
+        ModeTab("手机输入", mode == InputMode.PHONE, "tab:phone", Modifier.weight(1f)) { onMode(InputMode.PHONE) }
+    }
+}
+
+@Composable
+private fun ModeTab(label: String, selected: Boolean, previewKey: String, modifier: Modifier, onClick: () -> Unit) {
+    val previewFocused = LocalPreviewFocus.current == previewKey
+    var focused by remember { mutableStateOf(previewFocused) }
+    Box(
+        modifier
+            .height(32.dp)
+            .background(
+                when {
+                    focused -> Color.White
+                    selected -> Color.White.copy(alpha = 0.18f)
+                    else -> Color.Transparent
+                },
+                CircleShape,
+            )
+            .onFocusChanged { focused = it.isFocused || previewFocused }
+            .dpadClickable(click = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = TvType.TabLabel,
+            color = when {
+                focused -> Color.Black
+                selected -> Color.White
+                else -> Palette.Subtle
+            },
+            maxLines = 1,
+        )
+    }
 }
 
 @Composable
@@ -290,11 +320,9 @@ private fun InitialsKeyboard(actions: SearchActions, firstKey: FocusRequester) {
         KEY_ROWS.forEachIndexed { rowIndex, row ->
             Row(horizontalArrangement = Arrangement.spacedBy(KeyGap)) {
                 row.forEachIndexed { index, char ->
-                    KeyCap(
+                    KeyButton(
                         label = char.toString(),
                         onClick = { actions.type(char.lowercaseChar()) },
-                        width = KeyWidth,
-                        height = KeyHeight,
                         modifier = if (rowIndex == 0 && index == 0) Modifier.focusRequester(firstKey) else Modifier,
                         previewKey = "key:$char",
                     )
@@ -303,8 +331,8 @@ private fun InitialsKeyboard(actions: SearchActions, firstKey: FocusRequester) {
         }
         val half = (KeyboardWidth - KeyGap) / 2
         Row(horizontalArrangement = Arrangement.spacedBy(KeyGap)) {
-            KeyCap("删除", onClick = actions::backspace, width = half, height = KeyHeight, previewKey = "key:del")
-            KeyCap("清空", onClick = actions::clear, width = half, height = KeyHeight, previewKey = "key:clear")
+            KeyButton("删除", onClick = actions::backspace, width = half, style = TvType.TabLabel, previewKey = "key:del")
+            KeyButton("清空", onClick = actions::clear, width = half, style = TvType.TabLabel, previewKey = "key:clear")
         }
     }
 }
@@ -316,154 +344,110 @@ private fun PhonePanel(url: String?) {
         Box(
             Modifier
                 .size(150.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color.White)
+                .background(Color.White, RoundedCornerShape(12.dp))
                 .padding(10.dp),
             contentAlignment = Alignment.Center,
         ) {
             if (qr != null) {
                 Image(qr, "手机输入二维码", Modifier.fillMaxSize())
             } else {
-                Text("正在准备…", color = Color.Black, style = MaterialTheme.typography.bodyMedium)
+                Text("正在准备…", color = Color.Black, style = TvType.Note)
             }
         }
-        Spacer(Modifier.height(14.dp))
-        Text("用手机扫码，在手机上打字", style = MaterialTheme.typography.titleSmall, color = Palette.Text)
+        Spacer(Modifier.height(16.dp))
+        Text("用手机扫码，在手机上打字", style = TvType.ResultTitle, color = Palette.Text)
         Spacer(Modifier.height(4.dp))
         Text(
-            "中文片名、演员名都能搜，电视会实时显示结果。手机要和电视连同一个 Wi-Fi。",
-            style = MaterialTheme.typography.bodySmall,
-            color = Palette.TextMuted,
+            "中文片名、演员名都能搜，电视上会马上出结果。手机要和电视连同一个 Wi-Fi。",
+            style = TvType.Note,
+            color = Palette.Subtle,
         )
         if (url != null) {
-            Spacer(Modifier.height(6.dp))
-            Text(url, style = MaterialTheme.typography.labelSmall, color = Palette.Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(8.dp))
+            Text(url, style = TvType.Hint, color = Palette.Faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
-private fun IndexLine(status: IndexStatus, actions: SearchActions) {
-    Box(Modifier.padding(bottom = 26.dp)) {
+private fun IndexLine(status: IndexStatus, actions: SearchActions, modifier: Modifier = Modifier) {
+    Box(modifier) {
         when (status) {
-            IndexStatus.NotLoggedIn -> Hint("登录 Emby 后才能搜索片库")
+            IndexStatus.NotLoggedIn -> Hint("登录 Emby 以后才能搜索片库")
             IndexStatus.Building -> Hint("第一次使用：正在建立片名索引…")
-            is IndexStatus.Ready -> Hint(
-                "片名索引 %,d 部 · %s 更新".format(status.count, SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(status.updatedAt))),
-            )
+            is IndexStatus.Ready -> Hint("片名索引 %,d 部，%s更新".format(status.count, indexTime(status.updatedAt)))
             is IndexStatus.Failed -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Hint("索引没建好：${status.message}")
-                Spacer(Modifier.width(10.dp))
-                KeyCap("重试", onClick = actions::retryIndex, width = 64.dp, height = 32.dp, previewKey = "key:retry")
+                Spacer(Modifier.width(12.dp))
+                KeyButton(
+                    "重试",
+                    onClick = actions::retryIndex,
+                    width = null,
+                    height = 28.dp,
+                    style = TvType.TabLabel,
+                    shape = ChipShape,
+                    previewKey = "key:retry",
+                )
             }
         }
     }
+}
+
+/** "今天 16:00 " or "12月14日 16:00 ". */
+private fun indexTime(millis: Long): String {
+    val then = Calendar.getInstance().apply { timeInMillis = millis }
+    val now = Calendar.getInstance()
+    val sameDay = then.get(Calendar.YEAR) == now.get(Calendar.YEAR) && then.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
+    val time = SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(millis))
+    return if (sameDay) "今天 $time " else SimpleDateFormat("M月d日", Locale.CHINA).format(Date(millis)) + " $time "
 }
 
 @Composable
 private fun Hint(text: String) {
-    Text(text, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, maxLines = 2)
-}
-
-/** A keyboard key / small toggle: dark at rest, inverted (light) when focused. */
-@Composable
-private fun KeyCap(
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    /** Null: as wide as the label needs. */
-    width: Dp? = 48.dp,
-    height: Dp = 38.dp,
-    selected: Boolean = false,
-    previewKey: String? = null,
-) {
-    var hasFocus by remember { mutableStateOf(false) }
-    val focused = hasFocus || (previewKey != null && LocalPreviewFocus.current == previewKey)
-    val shape = RoundedCornerShape(10.dp)
-    val background by animateColorAsState(
-        when {
-            focused -> Palette.Text
-            selected -> Color(0xFF1E4469)
-            else -> Palette.Surface.copy(alpha = 0.85f)
-        },
-        tween(110),
-        label = "key",
-    )
-    Card(
-        onClick = onClick,
-        modifier = modifier
-            .zIndex(if (focused) 1f else 0f)
-            .then(if (width != null) Modifier.width(width) else Modifier.widthIn(min = 64.dp))
-            .height(height)
-            .onFocusChanged { hasFocus = it.isFocused || it.hasFocus },
-        shape = CardDefaults.shape(shape),
-        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.06f, pressedScale = 0.94f),
-        border = CardDefaults.border(border = Border.None, focusedBorder = Border.None, pressedBorder = Border.None),
-        colors = CardDefaults.colors(containerColor = background, focusedContainerColor = background, pressedContainerColor = background),
-    ) {
-        Box(
-            Modifier
-                .fillMaxHeight()
-                .then(if (width != null) Modifier.fillMaxWidth() else Modifier.padding(horizontal = 16.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = label,
-                maxLines = 1,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = when {
-                    focused -> Palette.Background
-                    selected -> Palette.Accent
-                    else -> Palette.Text
-                },
-            )
-        }
-    }
+    Text(text, style = TvType.Hint, color = Palette.Faint, maxLines = 2)
 }
 
 // ---- right column -----------------------------------------------------------------------
 
 @Composable
 private fun EmptyState(state: SearchState, actions: SearchActions) {
-    Column(Modifier.padding(top = 26.dp)) {
+    Column {
         if (state.recent.isNotEmpty()) {
-            Text("最近搜索", style = MaterialTheme.typography.titleMedium, color = Palette.Text)
-            Spacer(Modifier.height(12.dp))
+            Text("最近搜索", style = TvType.RowTitle, color = Palette.Text)
+            Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 state.recent.take(5).forEach { term ->
-                    val shown = if (term.any { it.code > 0x2E80 }) term else term.uppercase()
-                    KeyCap(shown, onClick = { actions.setQuery(term) }, width = null, height = 38.dp, previewKey = "recent:$term")
+                    KeyButton(
+                        shownQuery(term),
+                        onClick = { actions.setQuery(term) },
+                        width = null,
+                        height = 32.dp,
+                        style = TvType.TabLabel,
+                        shape = ChipShape,
+                        fill = Palette.Fill,
+                        previewKey = "recent:$term",
+                    )
                 }
             }
-            Spacer(Modifier.height(34.dp))
+            Spacer(Modifier.height(36.dp))
         }
-        Text("怎么搜最快", style = MaterialTheme.typography.titleMedium, color = Palette.Text)
+        Text("怎么搜最快", style = TvType.RowTitle, color = Palette.Text)
         Spacer(Modifier.height(14.dp))
-        Tip("首字母", "按片名拼音的首字母：山海之间 → SHZJ，输到第二三个字母通常就出来了")
-        Tip("英文片名", "直接输开头几个字母，或每个单词的首字母：The Dark Knight → TDK")
-        Tip("中文和演员", "切到「手机输入」，用手机打字，结果实时出现在电视上")
-        Tip("长按结果", "收藏、标记看过，或打开整部剧")
+        Tip("首字母", "按片名拼音的首字母：山海之间 → SHZJ，输到第二、三个字母通常就出来了")
+        Tip("英文片名", "输开头几个字母，或者每个单词的首字母：The Dark Knight → TDK")
+        Tip("中文和演员", "切到「手机输入」，用手机打字，结果马上出现在电视上")
+        Tip("长按结果", "收藏、标记看过，或者打开整部剧")
     }
 }
 
 @Composable
 private fun Tip(title: String, body: String) {
-    Row(Modifier.padding(bottom = 14.dp), verticalAlignment = Alignment.Top) {
-        Box(
-            Modifier
-                .padding(top = 2.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(Palette.Accent.copy(alpha = 0.14f))
-                .padding(horizontal = 8.dp, vertical = 3.dp),
-        ) {
-            Text(title, style = MaterialTheme.typography.labelMedium, color = Palette.Accent)
-        }
-        Spacer(Modifier.width(12.dp))
-        Text(body, style = MaterialTheme.typography.bodyMedium, color = Palette.TextMuted)
+    Row(Modifier.padding(bottom = 14.dp)) {
+        Text(title, style = TvType.TabLabel, color = Palette.Text, modifier = Modifier.width(84.dp))
+        Text(body, style = TvType.Note, color = Palette.Subtle)
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Results(
     state: SearchState,
@@ -473,33 +457,31 @@ private fun Results(
     onMenu: (EmbyItem) -> Unit,
     actions: SearchActions,
 ) {
-    Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = when {
                 state.results.isNotEmpty() -> "找到 ${state.results.size} 部"
                 state.loading -> "正在搜索…"
                 else -> "没找到"
             },
-            style = MaterialTheme.typography.titleMedium,
+            style = TvType.RowTitle,
             color = Palette.Text,
         )
         if (state.loading && state.results.isNotEmpty()) {
             Spacer(Modifier.width(10.dp))
-            Text("还在找…", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
+            Text("还在找…", style = TvType.Hint, color = Palette.Faint)
         }
     }
     if (state.people.isNotEmpty()) {
-        Spacer(Modifier.height(8.dp))
         LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(vertical = 6.dp, horizontal = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(top = 14.dp, bottom = 4.dp, start = 2.dp, end = 2.dp),
         ) {
             items(state.people, key = { it.id }) { person ->
                 PersonCard(person, home.posterUrl(person, posterPx)) { actions.openPerson(person) }
             }
         }
     }
-    Spacer(Modifier.height(6.dp))
     if (state.results.isEmpty() && !state.loading) {
         NoResults(state.query)
     } else {
@@ -517,18 +499,26 @@ private fun PersonResults(
     actions: SearchActions,
 ) {
     val person = state.person ?: return
-    Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("${person.name} 的作品", style = MaterialTheme.typography.titleMedium, color = Palette.Text)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("${person.name} 的作品", style = TvType.RowTitle, color = Palette.Text, maxLines = 1)
         Spacer(Modifier.width(10.dp))
         Text(
-            if (state.loading) "载入中…" else "${state.personTitles.size} 部 · 按返回键回到搜索结果",
-            style = MaterialTheme.typography.labelSmall,
-            color = Palette.TextFaint,
+            if (state.loading) "载入中…" else "${state.personTitles.size} 部",
+            style = TvType.Note,
+            color = Palette.Subtle,
         )
         Spacer(Modifier.weight(1f))
-        KeyCap("返回结果", onClick = actions::closePerson, width = null, height = 34.dp, previewKey = "person:back")
+        KeyButton(
+            "返回结果",
+            onClick = actions::closePerson,
+            width = null,
+            height = 30.dp,
+            style = TvType.TabLabel,
+            shape = ChipShape,
+            fill = Palette.Fill,
+            previewKey = "person:back",
+        )
     }
-    Spacer(Modifier.height(8.dp))
     ResultGrid(state.personTitles, home, posterPx, open, onMenu)
 }
 
@@ -541,13 +531,15 @@ private fun ResultGrid(
     open: (EmbyItem) -> Unit,
     onMenu: (EmbyItem) -> Unit,
 ) {
-    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberEdgeScrollSpec(lead = 12.dp, trail = 40.dp)) {
+    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberEdgeScrollSpec(lead = 16.dp, trail = 40.dp)) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(GRID_COLUMNS),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(top = 10.dp, bottom = 60.dp, start = 4.dp, end = 4.dp),
-            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(ResultGap, Alignment.Start),
+            verticalArrangement = Arrangement.spacedBy(ResultGap),
+            contentPadding = PaddingValues(top = 16.dp, bottom = 60.dp, start = 2.dp, end = 2.dp),
+            modifier = Modifier
+                .width(ResultWidth * GRID_COLUMNS + ResultGap * (GRID_COLUMNS - 1) + 4.dp)
+                .fillMaxSize(),
         ) {
             items(items, key = { it.id }) { item ->
                 ResultCard(item, home.posterUrl(item, posterPx), onClick = { open(item) }, onMenu = { onMenu(item) })
@@ -558,42 +550,32 @@ private fun ResultGrid(
 
 @Composable
 private fun ResultCard(item: EmbyItem, imageUrl: String?, onClick: () -> Unit, onMenu: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
     Column(Modifier.width(ResultWidth)) {
-        TvCard(
+        PosterCard(
+            title = item.displayTitle,
+            imageUrl = imageUrl,
             onClick = onClick,
             onLongClick = onMenu,
+            previewKey = "item:${item.id}",
             width = ResultWidth,
             height = ResultHeight,
-            previewKey = "item:${item.id}",
-            onFocused = { focused = true },
-            modifier = Modifier
-                .onFocusChanged { focused = it.hasFocus }
-                .menuKey(onMenu),
-        ) {
-            Box(Modifier.fillMaxSize().background(Palette.Surface))
-            Text(
-                item.displayTitle,
-                style = MaterialTheme.typography.labelMedium,
-                color = Palette.TextMuted,
-                textAlign = TextAlign.Center,
-                maxLines = 3,
-                modifier = Modifier.align(Alignment.Center).padding(8.dp),
-            )
-            RemoteImage(imageUrl, item.displayTitle, ResultWidth, ResultHeight, Modifier.fillMaxSize())
-            if (item.isFavorite) FavoriteBadge(Modifier.align(Alignment.TopEnd))
-        }
-        Spacer(Modifier.height(7.dp))
-        Text(
-            text = item.displayTitle,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (focused) Palette.Text else Palette.TextMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.menuKey(onMenu),
         )
-        val meta = listOfNotNull(item.year?.toString(), if (item.type == "Series") "剧集" else null).joinToString(" · ")
-        if (meta.isNotEmpty()) {
-            Text(meta, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, maxLines = 1)
+        Row(Modifier.padding(top = 11.dp)) {
+            Text(
+                text = item.displayTitle,
+                style = TvType.ResultTitle,
+                color = Palette.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .alignByBaseline(),
+            )
+            item.year?.let { year ->
+                Spacer(Modifier.width(6.dp))
+                Text(year.toString(), style = TvType.ResultYear, color = Palette.Subtle, maxLines = 1, modifier = Modifier.alignByBaseline())
+            }
         }
     }
 }
@@ -609,26 +591,29 @@ private fun PersonCard(person: EmbyItem, imageUrl: String?, onClick: () -> Unit)
             focusedScale = 1.1f,
             previewKey = "person:${person.id}",
         ) {
-            Box(Modifier.fillMaxSize().background(Palette.SurfaceRaised), contentAlignment = Alignment.Center) {
-                Text(person.name.take(1), style = MaterialTheme.typography.titleLarge, color = Palette.Accent)
-            }
+            Text(
+                person.name.take(1),
+                style = TvType.RowTitle,
+                color = Palette.Text,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center),
+            )
             RemoteImage(imageUrl, person.name, 60.dp, 60.dp, Modifier.fillMaxSize())
         }
-        Spacer(Modifier.height(6.dp))
-        Text(person.name, style = MaterialTheme.typography.labelSmall, color = Palette.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(8.dp))
+        Text(person.name, style = TvType.Hint, color = Palette.Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 private fun NoResults(query: String) {
-    Column(Modifier.padding(top = 30.dp)) {
-        val shown = if (query.any { it.code > 0x2E80 }) query else query.uppercase()
-        Text("片库里没有「$shown」", style = MaterialTheme.typography.headlineSmall, color = Palette.Text)
+    Column(Modifier.padding(top = 24.dp)) {
+        Text("片库里没有「${shownQuery(query)}」", style = TvType.Notice, color = Palette.Text)
         Spacer(Modifier.height(8.dp))
         Text(
-            "换几个首字母试试，或者切到「手机输入」直接打中文片名、演员名。",
-            style = MaterialTheme.typography.bodyMedium,
-            color = Palette.TextMuted,
+            "换几个首字母试试，或者切到「手机输入」，直接打中文片名或演员名。",
+            style = TvType.Body,
+            color = Palette.Subtle,
         )
     }
 }

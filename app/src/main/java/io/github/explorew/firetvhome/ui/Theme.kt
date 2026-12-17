@@ -37,6 +37,12 @@ object Palette {
     /** Quiet fills on black: buttons, keys, the avatar. */
     val Fill = Color(0x24FFFFFF)
     val FillStrong = Color(0x2EFFFFFF)
+    val FillFaint = Color(0x14FFFFFF)
+
+    /** Secondary text: on black, and on a focused (white) row. */
+    val Subtle = Color(0x99FFFFFF)
+    val SubtleOnLight = Color(0x99000000)
+    val Faint = Color(0x66FFFFFF)
 }
 
 /**
@@ -60,6 +66,27 @@ internal object TvType {
     val PanelTitle = TextStyle(fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold)
     val PanelFacts = TextStyle(fontSize = 14.sp, lineHeight = 20.sp)
     val MenuItem = TextStyle(fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium)
+
+    // Pages (search, settings, sign-in)
+    val PageTitle = TextStyle(fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold)
+    val PageTitleLarge = TextStyle(fontSize = 48.sp, lineHeight = 56.sp, fontWeight = FontWeight.Bold)
+    val SectionLabel = TextStyle(fontSize = 13.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+    val SettingTitle = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
+    val SettingNote = TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
+    val SettingValue = TextStyle(fontSize = 14.sp, lineHeight = 20.sp)
+    val FieldLabel = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
+    val FieldText = TextStyle(fontSize = 17.sp, lineHeight = 22.sp)
+    val Body = TextStyle(fontSize = 15.sp, lineHeight = 23.sp)
+    val Note = TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
+    val Hint = TextStyle(fontSize = 12.sp, lineHeight = 16.sp)
+    val KeyLabel = TextStyle(fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+    val TabLabel = TextStyle(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
+    val QueryText = TextStyle(fontSize = 36.sp, lineHeight = 46.sp, fontWeight = FontWeight.Bold)
+    val QuerySmall = TextStyle(fontSize = 24.sp, lineHeight = 46.sp, fontWeight = FontWeight.Bold)
+    val QueryHint = TextStyle(fontSize = 20.sp, lineHeight = 46.sp)
+    val ResultTitle = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+    val ResultYear = TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
+    val Notice = TextStyle(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold)
 }
 
 /** Han, kana, hangul and full-width forms. */

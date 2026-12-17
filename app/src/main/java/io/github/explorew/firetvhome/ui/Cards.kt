@@ -349,18 +349,20 @@ fun PosterCard(
     onLongClick: (() -> Unit)? = null,
     previewKey: String? = null,
     onFocused: () -> Unit = {},
+    width: Dp = CardSizes.PosterWidth,
+    height: Dp = CardSizes.PosterHeight,
 ) {
     TvCard(
         onClick = onClick,
-        width = CardSizes.PosterWidth,
-        height = CardSizes.PosterHeight,
+        width = width,
+        height = height,
         modifier = modifier,
         previewKey = previewKey,
         onLongClick = onLongClick,
-        radius = CardSizes.PosterCorner,
+        radius = if (width > CardSizes.PosterWidth) CardSizes.Corner else CardSizes.PosterCorner,
         onFocused = onFocused,
     ) {
-        Artwork(title, imageUrl, CardSizes.PosterWidth, CardSizes.PosterHeight)
+        Artwork(title, imageUrl, width, height)
     }
 }
 
