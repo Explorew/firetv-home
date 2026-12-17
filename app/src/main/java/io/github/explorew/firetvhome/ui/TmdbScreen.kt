@@ -270,7 +270,8 @@ private fun StatusView(ui: TmdbUi, onToggle: () -> Unit, onNewKey: () -> Unit, o
         Column(
             Modifier
                 .fillMaxWidth()
-                .padding(start = 320.dp, end = 56.dp, top = 66.dp),
+                // Level with the status on the left, and clear of the clock.
+                .padding(start = 320.dp, end = 56.dp, top = 140.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             SettingRow(
