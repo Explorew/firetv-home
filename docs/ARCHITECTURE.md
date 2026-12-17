@@ -102,6 +102,7 @@
 | `AppRoot` | 页面切换：HOME、SEARCH、SETTINGS、PHONE_LOGIN、MANUAL_LOGIN |
 | `HomeScreen` | 顶栏、标题区（底边固定在 278dp，向上生长）、内容行列表；「接着看」在界面层合并 RESUME 和 NEXT_UP；长按菜单的目标 `MenuTarget` 和 `ItemMenu`（搜索页也复用）；≡ 键也能打开菜单（`menuKey`） |
 | `Backdrop` | 全屏背景：暗角在后台线程画进位图，换图时交叉淡入；没有背景图的片子用海报模糊成的色场 |
+| `RemoteArt` | 片库里只有竖版海报的片子：请 Emby 服务器列出 TMDb、fanart 上的候选背景图（`/Items/{id}/RemoteImages`，只读），挑一张 16:9 的直接从图片网站加载；结果在电视上存 30 天，查找记录在“设置 → 诊断”和 logcat 的 `FireTvArt` 里 |
 | `Cards` | `TvCard`（自己画焦点：放大 1.06、卡片外的白色描边环；自己处理遥控器确认键 `dpadClickable`）、`PosterCard`、`WideCard`、`AppCard`、`ActionCard`、`RemoteImage`、`FocusMemory` |
 | `Motion` | 动效时长和缓动曲线（对应设计稿的「动效」板） |
 | `ScrollSpecs` | 横向行只在焦点接近边缘时才滚动，并忽略卡片放大带来的尺寸变化 |

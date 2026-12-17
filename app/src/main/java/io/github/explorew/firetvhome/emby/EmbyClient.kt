@@ -357,6 +357,19 @@ class EmbyClient(
         }
     }
 
+    /**
+     * Images the server's metadata providers offer for an item, such as TMDb backdrops for a
+     * title whose library entry has none. Read-only: the server looks them up live and returns
+     * their addresses; nothing is downloaded into the (shared) library.
+     */
+    suspend fun remoteImages(itemId: String, type: String, limit: Int = 12): RemoteImagesResult =
+        decode<RemoteImagesResult>(
+            get(
+                "/emby/Items/$itemId/RemoteImages",
+                mapOf("Type" to type, "Limit" to "$limit", "IncludeAllLanguages" to "true"),
+            ),
+        )
+
     // ---- plumbing -----------------------------------------------------------------
 
     private suspend fun items(path: String, params: Map<String, String>): List<EmbyItem> =

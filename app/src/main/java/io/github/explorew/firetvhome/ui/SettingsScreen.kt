@@ -428,6 +428,19 @@ fun SettingsScreen(
                             append(if (ui.canSelfEnable) "，有写设置权限" else "，无写设置权限")
                             append(if (ui.restricted) "，受限设置未允许" else "")
                             append("\n\n")
+                            // Landscape art looked up through the Emby server (RemoteArt).
+                            val art = RemoteArt.summary
+                            append("横版图查找：")
+                            append(
+                                if (art.asked == 0) {
+                                    "这次运行还没有查过"
+                                } else {
+                                    "查了 ${art.asked} 部，找到 ${art.found}，没有 ${art.none}，失败 ${art.failed}，服务器平均 ${art.averageMs}ms"
+                                },
+                            )
+                            RemoteArt.stopped?.let { append("\n已停止：").append(it) }
+                            if (RemoteArt.log.isNotEmpty()) append('\n').append(RemoteArt.log.take(10).joinToString("\n"))
+                            append("\n\n")
                             ui.crash?.let { append("上次崩溃：\n").append(it.lines().take(8).joinToString("\n")).append("\n\n") }
                             append(if (ui.events.isEmpty()) "暂无事件" else ui.events.take(15).joinToString("\n"))
                         }

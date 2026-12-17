@@ -24,6 +24,7 @@ import io.github.explorew.firetvhome.RowKind
 import io.github.explorew.firetvhome.data.AppEntry
 import io.github.explorew.firetvhome.emby.EmbyClientApp
 import io.github.explorew.firetvhome.emby.EmbyItem
+import io.github.explorew.firetvhome.emby.RemoteImagesResult
 import io.github.explorew.firetvhome.emby.UserData
 import io.github.explorew.firetvhome.setup.PhoneSearchServer
 import io.github.explorew.firetvhome.setup.PhoneSetupServer
@@ -314,6 +315,7 @@ class WalkthroughTest {
         override fun setPlayed(item: EmbyItem, played: Boolean) = Unit
         override fun dismiss(item: EmbyItem) = Unit
         override fun removeFromQueue(item: EmbyItem) = Unit
+        override suspend fun remoteBackdrops(itemId: String) = RemoteImagesResult()
         override fun openSeries(item: EmbyItem) = true
         override fun openAppInfo(app: AppEntry) = true
         override fun uninstall(app: AppEntry) = true

@@ -161,6 +161,9 @@ private val RowPadding = 12.dp
 /** A focused card never comes closer than this to the right edge. */
 private val RowTrail = 88.dp
 
+/** How long the backdrop must rest on a title before its missing art is looked up. */
+private const val ART_LOOKUP_DELAY_MS = 500L
+
 private val FactsColor = Color.White.copy(alpha = 0.74f)
 private val OverviewColor = Color.White.copy(alpha = 0.82f)
 private val ClockDateColor = Color.White.copy(alpha = 0.82f)
@@ -217,6 +220,33 @@ fun HomeScreen(
 
     LaunchedEffect(actions) {
         actions.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+    }
+
+    // Landscape art for titles that only have a poster in the library (see RemoteArt): first
+    // for 接着看, right after the rows arrive; for the backdrop, only for a title the user stays
+    // on for a moment. Lookups run one at a time in the background and are kept on the TV.
+    val artScope = rememberCoroutineScope()
+    val showBackdropsNow by rememberUpdatedState(state.showBackdrops)
+    if (live) {
+        LaunchedEffect(rows) {
+            RemoteArt.load(context)
+            rows.filter { it.wide }
+                .flatMap { it.items }
+                .filter { !it.isPlaceholder && actions.thumbUrl(it, widePx) == null }
+                .forEach { item ->
+                    RemoteArt.lookUp(context, artKey(item), item.displayTitle, widePx, wideHeightPx, actions::remoteBackdrops)
+                }
+        }
+        LaunchedEffect(spot) {
+            snapshotFlow { spot.settled }.collectLatest { settled ->
+                val item = (settled as? Spotlight.Media)?.item ?: return@collectLatest
+                if (!showBackdropsNow || item.isPlaceholder || actions.backdropUrl(item, BACKDROP_WIDTH_PX) != null) return@collectLatest
+                delay(ART_LOOKUP_DELAY_MS)
+                artScope.launch {
+                    RemoteArt.lookUp(context, artKey(item), item.displayTitle, widePx, wideHeightPx, actions::remoteBackdrops)
+                }
+            }
+        }
     }
     LaunchedEffect(state.updateMessage) {
         state.updateMessage?.let { spot.focused = Spotlight.Message("安装更新", it) }
@@ -356,7 +386,12 @@ fun HomeScreen(
                                 modifier = alignRow(index),
                                 firstItemModifier = if (position == 0) Modifier.focusRequester(firstFocus) else Modifier,
                                 imageUrl = { item ->
-                                    if (row.wide) actions.thumbUrl(item, widePx) else actions.posterUrl(item, posterPx)
+                                    if (row.wide) {
+                                        actions.thumbUrl(item, widePx)
+                                            ?: RemoteArt.found[artKey(item)]?.let { sizedArtUrl(it, widePx) }
+                                    } else {
+                                        actions.posterUrl(item, posterPx)
+                                    }
                                 },
                                 // For 接着看 cards whose title has no landscape still.
                                 stillPosterUrl = { item -> actions.posterUrl(item, wideHeightPx) },
@@ -871,7 +906,9 @@ internal fun ItemMenu(
             PlaceholderMenu(target.item, onOpen = onOpen, onRemove = { actions.removeFromQueue(it) }, onDismiss = onDismiss)
         } else {
             val item = target.item
-            val still = actions.thumbUrl(item, artPx) ?: actions.backdropUrl(item, artPx)
+            val still = actions.thumbUrl(item, artPx)
+                ?: actions.backdropUrl(item, artPx)
+                ?: RemoteArt.found[artKey(item)]?.let { sizedArtUrl(it, artPx) }
             val poster = if (still == null) actions.posterUrl(item, artHeightPx) else null
             ActionMenu(
                 title = item.displayTitle,
@@ -1006,6 +1043,8 @@ private fun backdropFor(spotlight: Spotlight, show: Boolean, actions: HomeAction
     if (!show) return null
     val item = (spotlight as? Spotlight.Media)?.item ?: return null
     actions.backdropUrl(item, BACKDROP_WIDTH_PX)?.let { return BackdropSource(it, colorField = false) }
+    // Read inside the backdrop's snapshotFlow: a backdrop found later fades in by itself.
+    RemoteArt.found[artKey(item)]?.let { return BackdropSource(sizedArtUrl(it, BACKDROP_WIDTH_PX), colorField = false) }
     return actions.posterUrl(item, FIELD_POSTER_HEIGHT_PX)?.let { BackdropSource(it, colorField = true) }
 }
 
