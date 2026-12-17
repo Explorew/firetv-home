@@ -119,8 +119,12 @@ fun PushSetupScreen(
         if (pairCount != pairCountAtOpen && status.paired) pairing = false
     }
 
-    Box(Modifier.fillMaxSize()) {
-        AmbientBackground(Color(0xFF3A2C6E), Modifier.fillMaxSize())
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Palette.Background),
+    ) {
+        PageClock()
         if (pairing) {
             PairingView(
                 onSubmit = onSubmit,

@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ExitToApp
@@ -232,285 +234,265 @@ fun SettingsScreen(
             .fillMaxSize()
             .background(Palette.Background),
     ) {
-        Row(
+        PageClock()
+        PageTitle("设置", Modifier.padding(start = 56.dp, top = 60.dp), style = TvType.PageTitleLarge)
+        AccountPanel(
+            state,
             Modifier
+                .padding(start = 56.dp, top = 150.dp)
+                .width(220.dp),
+        )
+        Text(
+            "FireTV Home ${BuildConfig.VERSION_NAME}",
+            style = TvType.Hint,
+            color = Palette.Faint,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 56.dp, bottom = 24.dp),
+        )
+        LazyColumn(
+            state = rememberLazyListState(initialFirstVisibleItemIndex = LocalPreviewScroll.current),
+            modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 60.dp, top = 48.dp, end = 44.dp),
+                .padding(start = 320.dp, end = 56.dp, top = 62.dp),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 90.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            SidePanel(state, Modifier.width(270.dp))
-            Spacer(Modifier.width(40.dp))
-            LazyColumn(
-                state = rememberLazyListState(initialFirstVisibleItemIndex = LocalPreviewScroll.current),
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(bottom = 90.dp, end = 16.dp, start = 10.dp, top = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                // ---- Emby ------------------------------------------------------------------
-                item { Header("Emby") }
-                item {
-                    SettingRow(
-                        title = "账号",
-                        icon = Icons.Outlined.AccountCircle,
-                        value = if (state.loggedIn) "${state.userName} @ ${state.serverLabel}" else "未登录",
-                        valueColor = if (state.loggedIn) Palette.Success else Palette.Warning,
-                        description = if (state.loggedIn) "按确认键用手机扫码切换账号" else "按确认键用手机扫码登录",
-                        onClick = onPhoneLogin,
-                        modifier = Modifier.focusRequester(firstFocus),
-                    )
+            // ---- Emby ----------------------------------------------------------------------
+            item { Section("Emby", first = true) }
+            item {
+                SettingRow(
+                    title = "账号",
+                    value = if (state.loggedIn) state.userName.orEmpty() else "未登录",
+                    status = if (state.loggedIn) null else Palette.Warning,
+                    description = if (state.loggedIn) "按确认键用手机扫码，切换到另一个账号" else "按确认键用手机扫码登录",
+                    onClick = onPhoneLogin,
+                    modifier = Modifier.focusRequester(firstFocus),
+                )
+            }
+            item {
+                SettingRow(
+                    title = "用遥控器输入登录信息",
+                    description = "手机不在身边时用",
+                    onClick = onManualLogin,
+                )
+            }
+            item {
+                val label = when {
+                    ui.clients.isEmpty() -> "没找到"
+                    ui.chosenClient == null -> "${ui.clients.first().label}（自动）"
+                    else -> ui.clients.firstOrNull { it.packageName == ui.chosenClient }?.label ?: ui.chosenClient
                 }
+                SettingRow(
+                    title = "打开方式",
+                    value = label,
+                    status = if (ui.clients.isEmpty()) Palette.Warning else null,
+                    description = if (ui.clients.isEmpty()) {
+                        "没有找到支持跳转的 Emby 客户端，装好后回到这里"
+                    } else {
+                        "按确认键切换。已找到：" + ui.clients.joinToString("、") { it.label }
+                    },
+                    onClick = actions::cycleClient,
+                    previewKey = "setting:client",
+                )
+            }
+            if (state.loggedIn) {
                 item {
                     SettingRow(
-                        title = "用遥控器输入登录信息",
-                        icon = Icons.Outlined.Edit,
-                        description = "手机不在身边时用",
-                        onClick = onManualLogin,
-                    )
-                }
-                item {
-                    val label = when {
-                        ui.clients.isEmpty() -> "没找到"
-                        ui.chosenClient == null -> "自动 · ${ui.clients.first().label}"
-                        else -> ui.clients.firstOrNull { it.packageName == ui.chosenClient }?.label ?: ui.chosenClient
-                    }
-                    SettingRow(
-                        title = "用哪个 Emby 客户端打开",
-                        icon = Icons.Outlined.PlayArrow,
-                        description = if (ui.clients.isEmpty()) {
-                            "没有找到支持跳转的 Emby 客户端，装好后回到这里"
-                        } else {
-                            "按确认键切换 · 已找到 " + ui.clients.joinToString("、") { it.label }
+                        title = "刷新推荐",
+                        description = recMessage ?: "推荐每 6 小时自动更新，也可以现在刷新",
+                        describeAlways = recMessage != null,
+                        onClick = {
+                            actions.refreshRecommendations()
+                            recMessage = "正在刷新，回到主页就能看到"
                         },
-                        value = label,
-                        onClick = actions::cycleClient,
-                    )
-                }
-                if (state.loggedIn) {
-                    item {
-                        SettingRow(
-                            title = "刷新推荐",
-                            icon = Icons.Outlined.Refresh,
-                            description = recMessage ?: "推荐每 6 小时自动更新，也可以现在刷新",
-                            onClick = {
-                                actions.refreshRecommendations()
-                                recMessage = "正在刷新，回到主页就能看到"
-                            },
-                        )
-                    }
-                    item {
-                        SettingRow(
-                            title = if (confirmLogout) "再按一次确认退出" else "退出登录",
-                            icon = Icons.AutoMirrored.Outlined.ExitToApp,
-                            value = if (confirmLogout) "确认" else null,
-                            valueColor = Palette.Error,
-                            onClick = {
-                                if (confirmLogout) {
-                                    actions.logout()
-                                    confirmLogout = false
-                                } else {
-                                    confirmLogout = true
-                                }
-                            },
-                        )
-                    }
-                }
-
-                // ---- Push --------------------------------------------------------------------
-                item { Header("推送") }
-                item {
-                    SettingRow(
-                        title = "推送到电视",
-                        icon = Icons.AutoMirrored.Outlined.Send,
-                        value = when {
-                            !ui.push.paired -> "未连接"
-                            ui.push.lastError != null -> "连接有问题"
-                            else -> "已连接"
-                        },
-                        valueColor = when {
-                            !ui.push.paired -> Palette.TextMuted
-                            ui.push.lastError != null -> Palette.Warning
-                            else -> Palette.Success
-                        },
-                        description = if (ui.push.paired) {
-                            "手机和 AI 推来的片子会进首页的“待看” · 按确认键查看"
-                        } else {
-                            "让 iPhone、Claude 把想看的片子推到电视 · 按确认键配对"
-                        },
-                        onClick = onOpenPush,
-                        previewKey = "setting:push",
-                    )
-                }
-
-                // ---- Home button -------------------------------------------------------------
-                item { Header("主页接管") }
-                item {
-                    val status = takeoverStatus(ui)
-                    SettingRow(
-                        title = "主页接管服务",
-                        icon = Icons.Outlined.Home,
-                        value = status.label,
-                        valueColor = status.color,
-                        description = status.help,
-                        onClick = actions::enableRedirect,
-                        previewKey = "setting:takeover",
                     )
                 }
                 item {
                     SettingRow(
-                        title = "接管 Home 键",
-                        icon = Icons.Outlined.CheckCircle,
-                        value = if (ui.redirectOn) "开" else "关",
-                        valueColor = if (ui.redirectOn) Palette.Success else Palette.TextMuted,
-                        description = "关掉后 Home 键回到亚马逊主页",
-                        onClick = actions::toggleRedirect,
-                    )
-                }
-                item {
-                    SettingRow(
-                        title = "暂时回到亚马逊主页",
-                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
-                        description = "5 分钟内不接管，方便用亚马逊自带的功能",
-                        onClick = actions::openAmazonHome,
-                    )
-                }
-
-                // ---- Appearance ----------------------------------------------------------------
-                item { Header("外观") }
-                item {
-                    SettingRow(
-                        title = "背景大图",
-                        icon = Icons.Outlined.Star,
-                        value = if (state.showBackdrops) "开" else "关",
-                        description = "关掉能让很旧的电视棒更流畅",
-                        onClick = { actions.setBackdrops(!state.showBackdrops) },
-                    )
-                }
-
-                // ---- Updates --------------------------------------------------------------------
-                item { Header("更新") }
-                item {
-                    val update = state.update
-                    val progress = state.updateProgress
-                    SettingRow(
-                        title = when {
-                            progress != null -> "正在下载更新 ${(progress * 100).toInt()}%"
-                            update != null -> "下载并安装 ${update.versionName}"
-                            state.checkingUpdate -> "正在检查更新…"
-                            else -> "检查更新"
-                        },
-                        icon = Icons.Outlined.Notifications,
-                        value = "当前 ${BuildConfig.VERSION_NAME}",
-                        description = state.updateMessage ?: "有新版本时首页右上角也会提示",
-                        onClick = { if (update != null) actions.installUpdate() else actions.checkUpdate() },
-                        previewKey = "setting:update",
-                    )
-                }
-
-                // ---- Diagnostics ----------------------------------------------------------------
-                item { Header("诊断") }
-                item {
-                    SettingRow(
-                        title = if (showDiagnostics) "收起诊断信息" else "查看诊断信息",
-                        icon = Icons.Outlined.Build,
-                        description = if (showDiagnostics) {
-                            buildString {
-                                append(ui.systemLabel).append('\n')
-                                append("无障碍：")
-                                append(if (ui.serviceEnabled) "已列入" else "未列入")
-                                append(if (ui.serviceRunning) " · 已运行" else " · 未运行")
-                                append(if (ui.canSelfEnable) " · 有写设置权限" else " · 无写设置权限")
-                                append(if (ui.restricted) " · 受限设置未允许" else "")
-                                append("\n\n")
-                                ui.crash?.let { append("上次崩溃：\n").append(it.lines().take(8).joinToString("\n")).append("\n\n") }
-                                append(if (ui.events.isEmpty()) "暂无事件" else ui.events.take(15).joinToString("\n"))
+                        title = if (confirmLogout) "再按一次，确认退出" else "退出登录",
+                        description = if (confirmLogout) "退出后，首页的片子和搜索都要重新登录才能看到" else null,
+                        onClick = {
+                            if (confirmLogout) {
+                                actions.logout()
+                                confirmLogout = false
+                            } else {
+                                confirmLogout = true
                             }
-                        } else {
-                            "遇到问题时拍下来发给开发者"
                         },
-                        onClick = { showDiagnostics = !showDiagnostics },
-                        previewKey = "setting:diagnostics",
+                        previewKey = "setting:logout",
                     )
                 }
-                if (ui.crash != null) {
-                    item {
-                        SettingRow(title = "清除崩溃记录", icon = Icons.Outlined.Delete, onClick = actions::clearCrash)
-                    }
+            }
+
+            // ---- Push ----------------------------------------------------------------------
+            item { Section("推送") }
+            item {
+                SettingRow(
+                    title = "推送到电视",
+                    value = when {
+                        !ui.push.paired -> "未连接"
+                        ui.push.lastError != null -> "连接有问题"
+                        else -> "已连接"
+                    },
+                    status = when {
+                        !ui.push.paired -> null
+                        ui.push.lastError != null -> Palette.Warning
+                        else -> Palette.Success
+                    },
+                    description = if (ui.push.paired) {
+                        "手机和 AI 推来的片子会进首页的“待看”。按确认键查看"
+                    } else {
+                        "让 iPhone、Claude 把想看的片子推到电视。按确认键配对"
+                    },
+                    onClick = onOpenPush,
+                    previewKey = "setting:push",
+                )
+            }
+
+            // ---- Home button ---------------------------------------------------------------
+            item { Section("主页接管") }
+            item {
+                val status = takeoverStatus(ui)
+                SettingRow(
+                    title = "主页接管服务",
+                    value = status.label,
+                    status = status.color,
+                    description = status.help,
+                    // Setup help matters before the row is reached.
+                    describeAlways = !ui.serviceRunning,
+                    onClick = actions::enableRedirect,
+                    previewKey = "setting:takeover",
+                )
+            }
+            item {
+                SettingRow(
+                    title = "接管 Home 键",
+                    toggle = ui.redirectOn,
+                    description = "关掉后，Home 键回到亚马逊主页",
+                    onClick = actions::toggleRedirect,
+                )
+            }
+            item {
+                SettingRow(
+                    title = "暂时回到亚马逊主页",
+                    value = "5 分钟",
+                    description = "5 分钟内不接管，方便用亚马逊自带的功能",
+                    onClick = actions::openAmazonHome,
+                )
+            }
+
+            // ---- Appearance ----------------------------------------------------------------
+            item { Section("外观") }
+            item {
+                SettingRow(
+                    title = "背景大图",
+                    toggle = state.showBackdrops,
+                    description = "关掉能让很旧的电视棒更流畅",
+                    onClick = { actions.setBackdrops(!state.showBackdrops) },
+                )
+            }
+
+            // ---- Updates -------------------------------------------------------------------
+            item { Section("更新") }
+            item {
+                val update = state.update
+                val progress = state.updateProgress
+                SettingRow(
+                    title = when {
+                        progress != null -> "正在下载更新 ${(progress * 100).toInt()}%"
+                        update != null -> "下载并安装 ${update.versionName}"
+                        state.checkingUpdate -> "正在检查更新…"
+                        else -> "检查更新"
+                    },
+                    value = "当前 ${BuildConfig.VERSION_NAME}",
+                    status = if (update != null) Palette.Success else null,
+                    description = state.updateMessage ?: "有新版本时，首页右上角也会提示",
+                    describeAlways = state.updateMessage != null,
+                    onClick = { if (update != null) actions.installUpdate() else actions.checkUpdate() },
+                    previewKey = "setting:update",
+                )
+            }
+
+            // ---- Diagnostics ---------------------------------------------------------------
+            item { Section("诊断") }
+            item {
+                SettingRow(
+                    title = if (showDiagnostics) "收起诊断信息" else "查看诊断信息",
+                    description = if (showDiagnostics) {
+                        buildString {
+                            append(ui.systemLabel).append('\n')
+                            append("无障碍：")
+                            append(if (ui.serviceEnabled) "已列入" else "未列入")
+                            append(if (ui.serviceRunning) "，已运行" else "，未运行")
+                            append(if (ui.canSelfEnable) "，有写设置权限" else "，无写设置权限")
+                            append(if (ui.restricted) "，受限设置未允许" else "")
+                            append("\n\n")
+                            ui.crash?.let { append("上次崩溃：\n").append(it.lines().take(8).joinToString("\n")).append("\n\n") }
+                            append(if (ui.events.isEmpty()) "暂无事件" else ui.events.take(15).joinToString("\n"))
+                        }
+                    } else {
+                        "遇到问题时拍下来发给开发者"
+                    },
+                    describeAlways = showDiagnostics,
+                    onClick = { showDiagnostics = !showDiagnostics },
+                    previewKey = "setting:diagnostics",
+                )
+            }
+            if (ui.crash != null) {
+                item {
+                    SettingRow(title = "清除崩溃记录", onClick = actions::clearCrash)
                 }
             }
         }
     }
 }
 
-private data class TakeoverStatus(val label: String, val color: androidx.compose.ui.graphics.Color, val help: String)
+private data class TakeoverStatus(val label: String, val color: Color, val help: String)
 
 private fun takeoverStatus(ui: SettingsUi): TakeoverStatus = when {
-    ui.enabling -> TakeoverStatus("● 正在开启…", Palette.Accent, "正在等系统启动服务，最多几秒钟")
-    ui.serviceRunning -> TakeoverStatus("● 运行中", Palette.Success, "按遥控器 Home 键会回到这里")
+    ui.enabling -> TakeoverStatus("正在开启…", Palette.Accent, "正在等系统启动服务，最多几秒钟")
+    ui.serviceRunning -> TakeoverStatus("运行中", Palette.Success, "按遥控器 Home 键会回到这里")
     !ui.canSelfEnable -> TakeoverStatus(
-        "● 未授权",
+        "未授权",
         Palette.Warning,
         "只需一次：电脑连上电视后运行\n${ui.adbCommand}\n然后回来按确认键",
     )
     ui.restricted -> TakeoverStatus(
-        "● 被系统限制",
+        "被系统限制",
         Palette.Warning,
         "这台电视会拦下自己安装的应用的无障碍服务。在电脑上运行\n${ui.restrictedCommand}\n然后回来按确认键",
     )
-    ui.serviceEnabled -> TakeoverStatus("● 等待启动", Palette.Accent, "系统还没启动它。按确认键重试，或者重启一次电视")
-    else -> TakeoverStatus("● 未开启", Palette.Warning, "按确认键开启")
+    ui.serviceEnabled -> TakeoverStatus("等待启动", Palette.Accent, "系统还没启动它。按确认键重试，或者重启一次电视")
+    else -> TakeoverStatus("未开启", Palette.Warning, "按确认键开启")
 }
 
 @Composable
-private fun SidePanel(state: HomeState, modifier: Modifier = Modifier) {
+private fun AccountPanel(state: HomeState, modifier: Modifier = Modifier) {
+    val name = state.userName?.trim().takeIf { state.loggedIn && !it.isNullOrEmpty() }
     Column(modifier) {
-        Image(
-            painter = painterResource(R.mipmap.ic_launcher),
-            contentDescription = null,
-            modifier = Modifier
-                .size(64.dp)
-                .clip(RoundedCornerShape(16.dp)),
-        )
-        Spacer(Modifier.height(20.dp))
-        Text("设置", style = MaterialTheme.typography.displaySmall.copy(fontSize = 40.sp), color = Palette.Text)
-        Spacer(Modifier.height(6.dp))
-        Text("FireTV Home ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium, color = Palette.TextMuted)
-        Spacer(Modifier.height(28.dp))
-        Column(
+        Box(
             Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(Palette.Surface.copy(alpha = 0.7f))
-                .padding(16.dp),
+                .size(60.dp)
+                .background(Palette.FillStrong, CircleShape),
+            contentAlignment = Alignment.Center,
         ) {
-            Text("EMBY", style = MaterialTheme.typography.labelSmall, color = Palette.Accent)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = if (state.loggedIn) state.userName.orEmpty() else "未登录",
-                style = MaterialTheme.typography.titleMedium,
-                color = Palette.Text,
-            )
-            Text(
-                text = state.serverLabel ?: "用手机扫码即可登录",
-                style = MaterialTheme.typography.bodySmall,
-                color = Palette.TextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Text(name?.take(1)?.uppercase() ?: "?", style = TvType.Notice, color = Palette.Text)
         }
-        Spacer(Modifier.weight(1f))
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 40.dp)) {
-            Text("按 ", style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint)
-            Text("返回", style = MaterialTheme.typography.labelMedium, color = Palette.TextMuted)
-            Text(" 键回到主页", style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint)
-        }
+        Spacer(Modifier.height(14.dp))
+        Text(name ?: "未登录", style = TvType.MenuItem, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = state.serverLabel ?: "用手机扫码即可登录",
+            style = TvType.Note,
+            color = Palette.Subtle,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
 @Composable
-private fun Header(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        color = Palette.Accent,
-        modifier = Modifier.padding(top = 16.dp, bottom = 2.dp, start = 6.dp),
-    )
+private fun Section(text: String, first: Boolean = false) {
+    SectionLabel(text, Modifier.padding(top = if (first) 0.dp else 16.dp, bottom = 4.dp))
 }
