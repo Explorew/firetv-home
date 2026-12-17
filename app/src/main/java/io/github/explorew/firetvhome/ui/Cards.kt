@@ -1,22 +1,15 @@
 package io.github.explorew.firetvhome.ui
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,59 +21,103 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusEventModifierNode
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusState
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyInputModifierNode
+import androidx.compose.ui.input.key.NativeKeyEvent
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
-import androidx.tv.material3.Border
-import androidx.tv.material3.Card
-import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.Icon
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
 import coil.request.ImageRequest
 import io.github.explorew.firetvhome.data.AppEntry
+import kotlinx.coroutines.launch
 
 object CardSizes {
-    val PosterWidth = 116.dp
-    val PosterHeight = 174.dp
-    val WideWidth = 228.dp
-    val WideHeight = 128.dp
+    val PosterWidth = 110.dp
+    val PosterHeight = 165.dp
+    val PosterCorner = 5.dp
+    val PosterGap = 16.dp
+    val WideWidth = 224.dp
+    val WideHeight = 126.dp
+    val WideGap = 20.dp
     val AppWidth = 160.dp
     val AppHeight = 90.dp
-    val Corner = 12.dp
+    val AppGap = 16.dp
+    val Corner = 6.dp
 }
 
-private val cardShape = RoundedCornerShape(CardSizes.Corner)
+/** The focus ring: 2 dp of white, 3 dp outside the card's corners. */
+private val RingWidth = 2.dp
+private val RingGap = 3.dp
 
 /**
- * The single focusable tile used everywhere. Focus is drawn by us (lift, white
- * outline, z-order above neighbours) so it looks identical in the app and in the
- * screenshot tests. No elevation shadow: re-rendering it every frame of the lift
- * animation is what made focus moves stutter on TV GPUs.
+ * Remembers the card that had focus last. Overlays such as the long-press menu take focus
+ * away; when they close, focus goes back to that card.
+ */
+@Stable
+internal class FocusMemory {
+    var last: FocusRequester? = null
+
+    /** True when there was a card to return to. */
+    fun restore(): Boolean {
+        val target = last ?: return false
+        return runCatching { target.requestFocus() }.isSuccess
+    }
+}
+
+internal val LocalFocusMemory = staticCompositionLocalOf<FocusMemory?> { null }
+
+@Stable
+private class CardMotion(focused: Boolean) {
+    val focus = Animatable(if (focused) 1f else 0f)
+    val press = Animatable(1f)
+    var isFocused = focused
+}
+
+/**
+ * The one focusable tile used everywhere. Focus is drawn by us: the card grows a little and a
+ * white ring appears just outside its corners. Focus changes never recompose the card; they
+ * only start two small animations that are read while drawing.
  */
 @Composable
 fun TvCard(
@@ -90,46 +127,174 @@ fun TvCard(
     modifier: Modifier = Modifier,
     previewKey: String? = null,
     onLongClick: (() -> Unit)? = null,
-    focusedScale: Float = 1.06f,
-    containerColor: Color = Palette.Surface,
-    focusedContainerColor: Color = containerColor,
-    shape: Shape = cardShape,
+    radius: Dp = CardSizes.Corner,
+    focusedScale: Float = FOCUS_SCALE,
+    container: Color = Palette.Surface,
     onFocused: () -> Unit = {},
-    content: @Composable BoxScope.(focused: Boolean) -> Unit,
+    content: @Composable BoxScope.() -> Unit,
 ) {
-    var hasFocus by remember { mutableStateOf(false) }
-    val focused = hasFocus || (previewKey != null && LocalPreviewFocus.current == previewKey)
-    val scale by animateFloatAsState(if (focused) focusedScale else 1f, tween(130), label = "cardScale")
-    Card(
-        onClick = onClick,
-        onLongClick = onLongClick,
+    val previewFocused = previewKey != null && LocalPreviewFocus.current == previewKey
+    val motion = remember { CardMotion(previewFocused) }
+    val scope = rememberCoroutineScope()
+    val memory = LocalFocusMemory.current
+    val requester = remember { FocusRequester() }
+    val currentOnFocused by rememberUpdatedState(onFocused)
+    val shape = remember(radius) { RoundedCornerShape(radius) }
+    Box(
         modifier = modifier
-            .zIndex(if (focused) 1f else 0f)
             .size(width, height)
+            .then(if (memory != null) Modifier.focusRequester(requester) else Modifier)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val grow = 1f + (focusedScale - 1f) * motion.focus.value
+                scaleX = grow * motion.press.value
+                scaleY = grow * motion.press.value
             }
-            .border(
-                width = if (focused) 3.dp else 1.dp,
-                color = if (focused) Palette.FocusBorder else Color.White.copy(alpha = 0.06f),
-                shape = shape,
-            )
-            .onFocusChanged {
-                val now = it.isFocused || it.hasFocus
-                if (now && !hasFocus) onFocused()
-                hasFocus = now
-            },
-        shape = CardDefaults.shape(shape),
-        scale = CardDefaults.scale(scale = 1f, focusedScale = 1f, pressedScale = 0.97f),
-        border = CardDefaults.border(border = Border.None, focusedBorder = Border.None, pressedBorder = Border.None),
-        colors = CardDefaults.colors(
-            containerColor = containerColor,
-            focusedContainerColor = focusedContainerColor,
-            pressedContainerColor = focusedContainerColor,
-        ),
-    ) {
-        Box(Modifier.fillMaxSize()) { content(focused) }
+            .drawWithCache {
+                val stroke = Stroke(width = RingWidth.toPx())
+                val inset = (RingGap + RingWidth / 2).toPx()
+                val ringSize = Size(size.width + inset * 2f, size.height + inset * 2f)
+                val corner = CornerRadius(radius.toPx() + inset)
+                onDrawWithContent {
+                    drawContent()
+                    val alpha = motion.focus.value
+                    if (alpha > 0.004f) {
+                        drawRoundRect(
+                            color = Color.White,
+                            topLeft = Offset(-inset, -inset),
+                            size = ringSize,
+                            cornerRadius = corner,
+                            style = stroke,
+                            alpha = alpha.coerceAtMost(1f),
+                        )
+                    }
+                }
+            }
+            .clip(shape)
+            .background(container)
+            .onFocusChanged { state ->
+                // Screenshot tests pin the focused look; the real focus system never focuses it.
+                if (previewFocused) return@onFocusChanged
+                val now = state.isFocused
+                if (now != motion.isFocused) {
+                    motion.isFocused = now
+                    if (now) {
+                        memory?.last = requester
+                        currentOnFocused()
+                    }
+                    scope.launch { motion.focus.animateTo(if (now) 1f else 0f, Motion.enter<Float>(Motion.FOCUS_MS)) }
+                }
+            }
+            .dpadClickable(
+                click = onClick,
+                longClick = onLongClick,
+                pressChange = { down ->
+                    scope.launch {
+                        if (down) {
+                            motion.press.animateTo(PRESS_SCALE, Motion.exit<Float>(Motion.PRESS_MS))
+                        } else {
+                            motion.press.animateTo(1f, Motion.enter<Float>(Motion.RELEASE_MS))
+                        }
+                    }
+                },
+            ),
+        content = content,
+    )
+}
+
+/**
+ * Select-key handling for our own focusables, with tv-material's rules: the press shows on
+ * key down, the click fires on key up, and the remote's long press (the first key repeat)
+ * fires [longClick] instead. A key up without a key down of our own is ignored, so the
+ * release of the long press that opened a menu never clicks whatever has focus next.
+ */
+internal fun Modifier.dpadClickable(
+    click: () -> Unit,
+    longClick: (() -> Unit)? = null,
+    pressChange: ((Boolean) -> Unit)? = null,
+): Modifier = this
+    .then(DpadClickElement(click, longClick, pressChange))
+    .semantics(mergeDescendants = true) {
+        role = Role.Button
+        onClick {
+            click()
+            true
+        }
+        if (longClick != null) {
+            onLongClick {
+                longClick()
+                true
+            }
+        }
+    }
+    .focusable()
+
+private val SelectKeys = intArrayOf(
+    NativeKeyEvent.KEYCODE_DPAD_CENTER,
+    NativeKeyEvent.KEYCODE_ENTER,
+    NativeKeyEvent.KEYCODE_NUMPAD_ENTER,
+)
+
+private class DpadClickNode(
+    var click: () -> Unit,
+    var longClick: (() -> Unit)?,
+    var pressChange: ((Boolean) -> Unit)?,
+) : Modifier.Node(), KeyInputModifierNode, FocusEventModifierNode {
+    private var down = false
+    private var longClicked = false
+
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        val native = event.nativeKeyEvent
+        if (native.keyCode !in SelectKeys) return false
+        when (native.action) {
+            NativeKeyEvent.ACTION_DOWN -> when (native.repeatCount) {
+                0 -> {
+                    longClicked = false
+                    setDown(true)
+                }
+                1 -> {
+                    val onLong = longClick
+                    if (onLong != null && down) {
+                        longClicked = true
+                        setDown(false)
+                        onLong()
+                    }
+                }
+            }
+            NativeKeyEvent.ACTION_UP -> {
+                val wasDown = down
+                setDown(false)
+                if (wasDown && !longClicked) click()
+                longClicked = false
+            }
+        }
+        return true
+    }
+
+    override fun onPreKeyEvent(event: KeyEvent): Boolean = false
+
+    override fun onFocusEvent(focusState: FocusState) {
+        if (!focusState.isFocused) setDown(false)
+    }
+
+    private fun setDown(value: Boolean) {
+        if (down != value) {
+            down = value
+            pressChange?.invoke(value)
+        }
+    }
+}
+
+private data class DpadClickElement(
+    val click: () -> Unit,
+    val longClick: (() -> Unit)?,
+    val pressChange: ((Boolean) -> Unit)?,
+) : ModifierNodeElement<DpadClickNode>() {
+    override fun create() = DpadClickNode(click, longClick, pressChange)
+
+    override fun update(node: DpadClickNode) {
+        node.click = click
+        node.longClick = longClick
+        node.pressChange = pressChange
     }
 }
 
@@ -143,6 +308,7 @@ fun RemoteImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     alignment: Alignment = Alignment.Center,
+    onFailed: (() -> Unit)? = null,
 ) {
     if (url == null) return
     val preview: ImageBitmap? = LocalPreviewImages.current?.get(url)
@@ -156,20 +322,24 @@ fun RemoteImage(
         ImageRequest.Builder(context)
             .data(url)
             .size(with(density) { width.roundToPx() }, with(density) { height.roundToPx() })
-            .crossfade(200)
+            .crossfade(160)
             .build()
+    }
+    val onError: ((AsyncImagePainter.State.Error) -> Unit)? = onFailed?.let { failed ->
+        { _: AsyncImagePainter.State.Error -> failed() }
     }
     AsyncImage(
         model = request,
         contentDescription = contentDescription,
-        contentScale = contentScale,
-        alignment = alignment,
-        filterQuality = FilterQuality.Low,
         modifier = modifier,
+        onError = onError,
+        alignment = alignment,
+        contentScale = contentScale,
+        filterQuality = FilterQuality.Low,
     )
 }
 
-/** Portrait poster; the title shows only when there is no artwork. */
+/** Portrait poster. No text on it: the title shows only when there is no artwork. */
 @Composable
 fun PosterCard(
     title: String,
@@ -177,147 +347,101 @@ fun PosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
-    favorite: Boolean = false,
     previewKey: String? = null,
     onFocused: () -> Unit = {},
 ) {
     TvCard(
         onClick = onClick,
-        onLongClick = onLongClick,
         width = CardSizes.PosterWidth,
         height = CardSizes.PosterHeight,
         modifier = modifier,
         previewKey = previewKey,
+        onLongClick = onLongClick,
+        radius = CardSizes.PosterCorner,
         onFocused = onFocused,
     ) {
-        ArtworkPlaceholder(title)
-        RemoteImage(imageUrl, title, CardSizes.PosterWidth, CardSizes.PosterHeight, Modifier.fillMaxSize())
-        if (favorite) FavoriteBadge(Modifier.align(Alignment.TopEnd))
+        Artwork(title, imageUrl, CardSizes.PosterWidth, CardSizes.PosterHeight)
     }
 }
 
-/** Landscape tile for "continue watching" / "next up": still, two-line label, progress. */
+/** Landscape still for "接着看". The only extra is a thin progress line. */
 @Composable
 fun WideCard(
     title: String,
-    subtitle: String?,
-    trailing: String?,
     imageUrl: String?,
     progress: Float?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
-    favorite: Boolean = false,
     previewKey: String? = null,
     onFocused: () -> Unit = {},
 ) {
     TvCard(
         onClick = onClick,
-        onLongClick = onLongClick,
         width = CardSizes.WideWidth,
         height = CardSizes.WideHeight,
         modifier = modifier,
         previewKey = previewKey,
+        onLongClick = onLongClick,
         onFocused = onFocused,
-        focusedScale = 1.05f,
     ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Brush.linearGradient(listOf(Palette.SurfaceRaised, Palette.Surface))),
-        )
-        RemoteImage(imageUrl, title, CardSizes.WideWidth, CardSizes.WideHeight, Modifier.fillMaxSize())
-        if (favorite) FavoriteBadge(Modifier.align(Alignment.TopEnd))
-        Column(
-            Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
-                .padding(start = 12.dp, end = 12.dp, top = 26.dp, bottom = if (progress != null) 13.dp else 10.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (subtitle != null || trailing != null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = subtitle.orEmpty(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.78f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (trailing != null) {
-                        Text(trailing, style = MaterialTheme.typography.labelSmall, color = Palette.Accent)
-                    }
-                }
-            }
-        }
-        if (progress != null) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.28f)),
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(progress.coerceIn(0.02f, 1f))
-                        .fillMaxHeight()
-                        .background(Palette.Accent),
-                )
-            }
-        }
+        Artwork(title, imageUrl, CardSizes.WideWidth, CardSizes.WideHeight)
+        if (progress != null) ProgressLine(progress, Modifier.align(Alignment.BottomStart))
     }
 }
 
-/** Small heart in a dark disc, top-right of a card. */
+@Composable
+private fun BoxScope.Artwork(title: String, url: String?, width: Dp, height: Dp) {
+    var failed by remember(url) { mutableStateOf(false) }
+    if (url == null || failed) {
+        Text(
+            text = title,
+            style = TvType.CardLabel,
+            color = Palette.TextMuted,
+            textAlign = TextAlign.Center,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(10.dp),
+        )
+    } else {
+        RemoteImage(url, title, width, height, Modifier.fillMaxSize(), onFailed = { failed = true })
+    }
+}
+
+@Composable
+private fun ProgressLine(progress: Float, modifier: Modifier = Modifier) {
+    val done = progress.coerceIn(0.02f, 1f)
+    Spacer(
+        modifier
+            .fillMaxWidth()
+            .height(3.dp)
+            .drawBehind {
+                drawRect(Color.Black.copy(alpha = 0.5f))
+                drawRect(Color.White, size = Size(size.width * done, size.height))
+            },
+    )
+}
+
+/** Small heart in a dark disc, top-right of a search result. */
 @Composable
 fun FavoriteBadge(modifier: Modifier = Modifier) {
     Box(
         modifier
             .padding(7.dp)
             .size(24.dp)
-            .clip(CircleShape)
-            .background(Color(0xB3000000)),
+            .background(Color(0xB3000000), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(Icons.Filled.Favorite, contentDescription = "已收藏", tint = Palette.Favorite, modifier = Modifier.size(14.dp))
     }
 }
 
-@Composable
-private fun BoxScope.ArtworkPlaceholder(title: String) {
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Palette.SurfaceRaised, Palette.Surface))),
-    )
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleSmall,
-        color = Palette.TextMuted,
-        textAlign = TextAlign.Center,
-        maxLines = 3,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .align(Alignment.Center)
-            .padding(12.dp),
-    )
-}
-
+/** An app's TV banner, or its icon and name when it has no banner. */
 @Composable
 fun AppCard(
     app: AppEntry,
-    pinned: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -325,53 +449,41 @@ fun AppCard(
 ) {
     TvCard(
         onClick = onClick,
-        onLongClick = onLongClick,
         width = CardSizes.AppWidth,
         height = CardSizes.AppHeight,
         modifier = modifier,
         previewKey = "app:${app.packageName}",
+        onLongClick = onLongClick,
         onFocused = onFocused,
-        focusedScale = 1.07f,
     ) {
         val banner = app.banner
         val icon = app.icon
         if (banner != null) {
-            Image(banner, app.label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Image(banner, app.label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.Low)
         } else {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Brush.linearGradient(listOf(Palette.SurfaceRaised, Palette.Surface)))
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (icon != null) {
-                    Image(icon, null, Modifier.size(40.dp).clip(RoundedCornerShape(9.dp)))
+                    Image(icon, null, Modifier.size(36.dp), filterQuality = FilterQuality.Low)
                 }
                 Text(
                     text = app.label,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = TvType.CardLabel,
                     color = Palette.Text,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        if (pinned) {
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(7.dp)
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(Palette.Accent),
-            )
-        }
     }
 }
 
-/** Text tile for actions that sit in a row (connect, retry, system settings…). */
+/** Text tile for actions that sit in a row (sign in, retry, system settings…). */
 @Composable
 fun ActionCard(
     title: String,
@@ -391,48 +503,31 @@ fun ActionCard(
         height = height,
         modifier = modifier,
         previewKey = previewKey,
+        container = if (accent) Palette.SurfaceRaised else Palette.Surface,
         onFocused = onFocused,
-        focusedScale = 1.06f,
-        containerColor = if (accent) Color(0xFF173350) else Palette.Surface,
-        focusedContainerColor = if (accent) Color(0xFF1E4469) else Palette.SurfaceRaised,
     ) {
-        if (accent) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .drawBehind {
-                        drawRect(
-                            Brush.radialGradient(
-                                listOf(Palette.Accent.copy(alpha = 0.22f), Color.Transparent),
-                                center = Offset(size.width, 0f),
-                                radius = size.width * 0.9f,
-                            ),
-                        )
-                    },
-            )
-        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.Center,
         ) {
             if (icon != null) {
-                Icon(icon, contentDescription = null, tint = Palette.Accent, modifier = Modifier.size(24.dp))
-                Spacer(Modifier.height(10.dp))
+                Icon(icon, contentDescription = null, tint = Palette.Text, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.height(8.dp))
             }
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
+                style = TvType.CardTitle,
                 color = Palette.Text,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (subtitle != null) {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = TvType.CardNote,
                     color = Palette.TextMuted,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -442,50 +537,35 @@ fun ActionCard(
     }
 }
 
-/** Skeleton tile with a slow sheen, shown while a row loads. */
+/** A still tile where a card will be once the row has loaded. Nothing animates. */
 @Composable
-fun ShimmerCard(width: Dp, height: Dp) {
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val shift by transition.animateFloat(
-        initialValue = -1f,
-        targetValue = 2f,
-        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
-        label = "shimmerShift",
-    )
-    Box(
+fun PlaceholderCard(width: Dp, height: Dp, radius: Dp = CardSizes.Corner) {
+    Spacer(
         Modifier
             .size(width, height)
-            .clip(cardShape)
-            .drawBehind {
-                drawRect(Palette.Surface)
-                val x = size.width * shift
-                drawRect(
-                    Brush.linearGradient(
-                        listOf(Color.Transparent, Color.White.copy(alpha = 0.06f), Color.Transparent),
-                        start = Offset(x - size.width * 0.6f, 0f),
-                        end = Offset(x, size.height),
-                    ),
-                )
-            },
+            .background(Palette.Surface, RoundedCornerShape(radius)),
     )
 }
 
 @Composable
 fun RowHeader(title: String, subtitle: String?, modifier: Modifier = Modifier) {
-    Row(modifier, verticalAlignment = Alignment.Bottom) {
+    Row(modifier) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            style = TvType.RowTitle,
             color = Palette.Text,
+            maxLines = 1,
+            modifier = Modifier.alignByBaseline(),
         )
         if (subtitle != null) {
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
+                style = TvType.RowSubtitle,
                 color = Palette.TextMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.alignByBaseline(),
             )
         }
     }

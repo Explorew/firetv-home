@@ -78,8 +78,11 @@ fun PhoneLoginScreen(
     val backFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { backFocus.requestFocus() } }
 
-    Box(Modifier.fillMaxSize()) {
-        AmbientBackground(Color(0xFF1C4A6E), Modifier.fillMaxSize())
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Palette.Background),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -194,8 +197,11 @@ fun ManualLoginScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        AmbientBackground(DefaultAmbient, Modifier.fillMaxSize())
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Palette.Background),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()

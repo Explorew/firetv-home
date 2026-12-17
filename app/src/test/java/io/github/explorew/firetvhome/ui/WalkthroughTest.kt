@@ -72,10 +72,10 @@ class WalkthroughTest {
     fun home02Movie() = home("02_home_movie_selected", library, focus = "item:m1")
 
     @Test
-    fun home03Recommended() = home("03_home_recommended", library, focus = "item:r3", scroll = 3)
+    fun home03Recommended() = home("03_home_recommended", library, focus = "item:r3", scroll = 2)
 
     @Test
-    fun home04Apps() = home("04_home_apps_row", library, focus = "app:media", scroll = 5)
+    fun home04Apps() = home("04_home_apps_row", library, focus = "app:media", scroll = 4)
 
     @Test
     fun home05FirstRun() = home("05_first_run", HomeState(loggedIn = false, apps = apps, appsLoaded = true), focus = "action:phone")
@@ -101,16 +101,16 @@ class WalkthroughTest {
     )
 
     @Test
-    fun home14Favorites() = home("14_favorites_row", library, focus = "item:fav-r6", scroll = 2)
+    fun home14Favorites() = home("14_favorites_row", library, focus = "item:fav-r6", scroll = 1)
 
     @Test
-    fun home15MediaMenu() = home("15_long_press_menu", library, focus = "menu:open", scroll = 3, menu = "item:r3")
+    fun home15MediaMenu() = home("15_long_press_menu", library, focus = "menu:open", scroll = 2, menu = "item:r3")
 
     @Test
     fun home16EpisodeMenu() = home("16_long_press_episode", library, focus = "menu:open", menu = "item:e1")
 
     @Test
-    fun home17AppMenu() = home("17_long_press_app", library, focus = "menu:open", scroll = 5, menu = "app:video")
+    fun home17AppMenu() = home("17_long_press_app", library, focus = "menu:open", scroll = 4, menu = "app:video")
 
     @Test
     fun home08Update() = home("08_update_available", library.copy(update = UpdateInfo(9, "v0.1.9", "", 1)), focus = "item:r3")

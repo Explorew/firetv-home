@@ -1,15 +1,20 @@
 package io.github.explorew.firetvhome.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -18,27 +23,27 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import kotlinx.coroutines.launch
 
 @Immutable
 data class MenuAction(
@@ -47,125 +52,115 @@ data class MenuAction(
     val icon: ImageVector,
     val detail: String? = null,
     val destructive: Boolean = false,
+    /** Opens another app or a system screen: the menu closes at once instead of animating. */
+    val leavesApp: Boolean = false,
     val run: () -> Unit,
 )
 
+internal val MenuArtWidth = 300.dp
+internal val MenuArtHeight = 169.dp
+private val MenuWidth = 380.dp
+private val MenuRowShape = RoundedCornerShape(9.dp)
+private val ArtShape = RoundedCornerShape(8.dp)
+private val FactsColor = Color.White.copy(alpha = 0.6f)
+private const val DIM = 0.62f
+
 /**
- * Long-press menu: a panel that slides over the right side of the screen with the
- * item's artwork, its title and a short list of actions. Back closes it.
+ * Long-press menu: the screen dims and a panel slides in from the right with the item's
+ * artwork, title and a short list of actions. Back closes it.
+ *
+ * It is drawn inside the screen rather than in a dialog window: it opens without creating a
+ * window, the animations are ours, and focus cannot leave the panel while it is open.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun ActionMenu(
-    eyebrow: String,
     title: String,
-    subtitle: String?,
+    facts: List<String>,
     actions: List<MenuAction>,
     onDismiss: () -> Unit,
     artwork: (@Composable BoxScope.() -> Unit)? = null,
 ) {
-    if (LocalPreviewMenu.current != null) {
-        // Screenshot tests cannot draw dialog windows, so the panel is drawn in place.
-        ActionPanel(eyebrow, title, subtitle, actions, onDismiss, artwork)
-        return
-    }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-    ) {
-        ActionPanel(eyebrow, title, subtitle, actions, onDismiss, artwork)
-    }
-}
-
-@Composable
-private fun ActionPanel(
-    eyebrow: String,
-    title: String,
-    subtitle: String?,
-    actions: List<MenuAction>,
-    onDismiss: () -> Unit,
-    artwork: (@Composable BoxScope.() -> Unit)?,
-) {
+    val preview = LocalPreviewMenu.current != null
+    val shown = remember { Animatable(if (preview) 1f else 0f) }
+    val scope = rememberCoroutineScope()
+    val slidePx = with(LocalDensity.current) { 32.dp.toPx() }
     val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
-    // The menu opens while the select button is still held down (long press). Its key
-    // repeats and the final release would otherwise land on the first action and fire it,
-    // so select is ignored until a fresh press starts inside the menu.
-    var armed by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(false) }
+
+    val close: (MenuAction?) -> Unit = { action ->
+        if (!closing) {
+            closing = true
+            if (action != null && action.leavesApp) {
+                onDismiss()
+                action.run()
+            } else {
+                action?.run()
+                scope.launch {
+                    shown.animateTo(0f, Motion.exit<Float>(Motion.MENU_OUT_MS))
+                    onDismiss()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { first.requestFocus() }
+        if (!preview) shown.animateTo(1f, Motion.enter<Float>(Motion.MENU_IN_MS))
+    }
+    SafeBackHandler { close(null) }
 
     Box(
         Modifier
             .fillMaxSize()
-            .onPreviewKeyEvent { event ->
-                val isSelect = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
-                when {
-                    !isSelect -> false
-                    event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0 -> {
-                        armed = true
-                        false
-                    }
-                    else -> !armed
-                }
-            }
-            .background(
-                Brush.horizontalGradient(
-                    0f to Color.Black.copy(alpha = 0.15f),
-                    0.55f to Color.Black.copy(alpha = 0.55f),
-                    1f to Color.Black.copy(alpha = 0.75f),
-                ),
-            ),
+            .drawBehind { drawRect(Color.Black, alpha = DIM * shown.value.coerceIn(0f, 1f)) },
     ) {
         Column(
             Modifier
                 .align(Alignment.CenterEnd)
-                .width(430.dp)
+                .width(MenuWidth)
                 .fillMaxHeight()
-                .background(
-                    Brush.verticalGradient(listOf(Color(0xF2181C26), Color(0xF20F1218))),
-                )
-                .padding(horizontal = 34.dp, vertical = 30.dp),
+                .graphicsLayer {
+                    val p = shown.value
+                    alpha = p.coerceIn(0f, 1f)
+                    translationX = (1f - p) * slidePx
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
+                .background(Palette.Panel)
+                .focusProperties { exit = { FocusRequester.Cancel } }
+                .focusGroup()
+                .padding(start = 40.dp, end = 40.dp, top = 60.dp),
         ) {
             if (artwork != null) {
                 Box(
                     Modifier
-                        .width(192.dp)
-                        .height(108.dp)
-                        .clip(artShape)
+                        .size(MenuArtWidth, MenuArtHeight)
+                        .clip(ArtShape)
                         .background(Palette.Surface),
                     content = artwork,
                 )
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(20.dp))
             }
             Text(
-                eyebrow,
-                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp),
-                color = Palette.Accent,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                title,
-                style = MaterialTheme.typography.headlineSmall,
+                text = title,
+                style = TvType.PanelTitle.copy(letterSpacing = titleTracking(title)),
                 color = Palette.Text,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (subtitle != null) {
-                Spacer(Modifier.height(4.dp))
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Palette.TextMuted, maxLines = 1)
+            if (facts.isNotEmpty()) {
+                Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    facts.forEach { fact ->
+                        Text(fact, style = TvType.PanelFacts, color = FactsColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
-            Spacer(Modifier.height(18.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.height(24.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 actions.forEachIndexed { index, action ->
-                    SettingRow(
-                        title = action.label,
-                        icon = action.icon,
-                        value = action.detail,
-                        valueColor = if (action.destructive) Palette.Error else Palette.TextFaint,
-                        verticalPadding = 10.dp,
-                        previewKey = "menu:${action.key}",
-                        onClick = {
-                            onDismiss()
-                            action.run()
-                        },
+                    MenuRow(
+                        action = action,
+                        onClick = { close(action) },
                         modifier = if (index == 0) Modifier.focusRequester(first) else Modifier,
                     )
                 }
@@ -174,4 +169,37 @@ private fun ActionPanel(
     }
 }
 
-private val artShape = RoundedCornerShape(14.dp)
+/** One action: plain text on the panel, white with black text when focused. */
+@Composable
+private fun MenuRow(action: MenuAction, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val previewFocused = LocalPreviewFocus.current == "menu:${action.key}"
+    var focused by remember { mutableStateOf(previewFocused) }
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .background(if (focused) Color.White else Color.Transparent, MenuRowShape)
+            .onFocusChanged { focused = it.isFocused || previewFocused }
+            .dpadClickable(click = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            action.icon,
+            contentDescription = null,
+            tint = if (focused) Color.Black else Color.White,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = action.label,
+            style = TvType.MenuItem,
+            color = when {
+                focused -> Color.Black
+                action.destructive -> Palette.Error
+                else -> Color.White
+            },
+            maxLines = 1,
+        )
+    }
+}
