@@ -117,8 +117,11 @@ fun ActionMenu(
     }
 
     LaunchedEffect(Unit) {
-        runCatching { first.requestFocus() }
-        if (!preview) shown.animateTo(1f, Motion.enter<Float>(Motion.MENU_IN_MS))
+        // Screenshot tests pin which row looks focused; real focus would light up a second one.
+        if (!preview) {
+            runCatching { first.requestFocus() }
+            shown.animateTo(1f, Motion.enter<Float>(Motion.MENU_IN_MS))
+        }
     }
     SafeBackHandler { close(null) }
 
