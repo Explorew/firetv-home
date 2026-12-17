@@ -39,14 +39,6 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="emby" />
         </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="bilibili" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="https" android:host="www.youtube.com" />
-        </intent>
     </queries>
 
     <application

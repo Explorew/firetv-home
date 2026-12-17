@@ -146,7 +146,7 @@ class WalkthroughTest {
     fun search18Start() = snap("18_search_start", focus = "key:S") {
         SearchScreen(
             SearchState(recent = listOf("shzj", "午夜", "tdk"), index = IndexStatus.Ready(12_345, INDEX_TIME)),
-            NoSearch, FakeActions, emptyList(), null, {},
+            NoSearch, FakeActions, null, {},
         )
     }
 
@@ -154,7 +154,7 @@ class WalkthroughTest {
     fun search19Initials() = snap("19_search_initials", focus = "item:l4") {
         SearchScreen(
             SearchState(query = "s", results = listOf(latest[3], recommended[8]), index = IndexStatus.Ready(12_345, INDEX_TIME)),
-            NoSearch, FakeActions, externalSearches, null, {},
+            NoSearch, FakeActions, null, {},
         )
     }
 
@@ -171,7 +171,7 @@ class WalkthroughTest {
                 ),
                 index = IndexStatus.Ready(12_345, INDEX_TIME),
             ),
-            NoSearch, FakeActions, externalSearches, "http://192.168.1.23:8766/?t=k7m2qx9p4hw3", {},
+            NoSearch, FakeActions, "http://192.168.1.23:8766/?t=k7m2qx9p4hw3", {},
         )
     }
 
@@ -185,15 +185,15 @@ class WalkthroughTest {
                 personTitles = listOf(recommended[6], recommended[0], latest[3], recommended[8], latest[6]),
                 index = IndexStatus.Ready(12_345, INDEX_TIME),
             ),
-            NoSearch, FakeActions, externalSearches, "http://192.168.1.23:8766/?t=k7m2qx9p4hw3", {},
+            NoSearch, FakeActions, "http://192.168.1.23:8766/?t=k7m2qx9p4hw3", {},
         )
     }
 
     @Test
-    fun search22NoResults() = snap("22_search_no_results", focus = "noresult:去 B站 搜") {
+    fun search22NoResults() = snap("22_search_no_results", focus = "key:Q") {
         SearchScreen(
             SearchState(query = "zqx", index = IndexStatus.Ready(12_345, INDEX_TIME)),
-            NoSearch, FakeActions, externalSearches, null, {},
+            NoSearch, FakeActions, null, {},
         )
     }
 
@@ -277,7 +277,6 @@ class WalkthroughTest {
 
     private companion object {
         const val INDEX_TIME = 1_765_900_800_000L
-        val externalSearches = listOf<Pair<String, () -> Unit>>("去 B站 搜" to {}, "去 YouTube 搜" to {})
 
         fun load(name: String): ImageBitmap? =
             WalkthroughTest::class.java.classLoader!!.getResourceAsStream("art/$name.png")?.use {

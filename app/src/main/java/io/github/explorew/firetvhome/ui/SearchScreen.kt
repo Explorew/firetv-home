@@ -66,8 +66,6 @@ import io.github.explorew.firetvhome.IndexStatus
 import io.github.explorew.firetvhome.InputMode
 import io.github.explorew.firetvhome.SearchState
 import io.github.explorew.firetvhome.SearchViewModel
-import io.github.explorew.firetvhome.data.AppsRepository
-import io.github.explorew.firetvhome.data.ExternalSearches
 import io.github.explorew.firetvhome.emby.EmbyItem
 import io.github.explorew.firetvhome.setup.LanServer
 import io.github.explorew.firetvhome.setup.PhoneSearchServer
@@ -88,7 +86,7 @@ interface SearchActions {
     fun retryIndex()
 }
 
-/** Wires [SearchScreen] to its view model, the phone keyboard server and external apps. */
+/** Wires [SearchScreen] to its view model and the phone keyboard server. */
 @Composable
 fun SearchRoute(vm: SearchViewModel, home: HomeActions, onBack: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -109,11 +107,6 @@ fun SearchRoute(vm: SearchViewModel, home: HomeActions, onBack: () -> Unit) {
         }
     }
 
-    val external = remember(state.query) {
-        ExternalSearches.available(context, state.query).map { search ->
-            search.label to { AppsRepository.startSafely(context, search.intent); Unit }
-        }
-    }
     val actions = remember(vm) {
         object : SearchActions {
             override fun type(char: Char) = vm.type(char)
@@ -127,10 +120,14 @@ fun SearchRoute(vm: SearchViewModel, home: HomeActions, onBack: () -> Unit) {
             override fun retryIndex() = vm.retryIndex()
         }
     }
-    SearchScreen(state, actions, home, external, phoneUrl, onBack)
+    SearchScreen(state, actions, home, phoneUrl, onBack)
 }
 
 private val KEY_ROWS = listOf("ABCDEF", "GHIJKL", "MNOPQR", "STUVWX", "YZ0123", "456789")
+private val KeyWidth = 38.dp
+private val KeyHeight = 32.dp
+private val KeyGap = 5.dp
+private val KeyboardWidth = KeyWidth * 6 + KeyGap * 5
 private const val GRID_COLUMNS = 5
 private val ResultWidth = 92.dp
 private val ResultHeight = 138.dp
@@ -141,7 +138,6 @@ fun SearchScreen(
     state: SearchState,
     actions: SearchActions,
     home: HomeActions,
-    external: List<Pair<String, () -> Unit>>,
     phoneUrl: String?,
     onBack: () -> Unit,
 ) {
@@ -180,12 +176,12 @@ fun SearchScreen(
                 .padding(start = 52.dp, top = 34.dp, end = 34.dp),
         ) {
             // ---- left: query + input ---------------------------------------------------
-            Column(Modifier.width(318.dp)) {
+            Column(Modifier.width(KeyboardWidth)) {
                 Text("搜索", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = Palette.Accent)
                 Spacer(Modifier.height(8.dp))
                 QueryBox(state.query)
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(KeyGap)) {
                     ModeTab("首字母", state.mode == InputMode.INITIALS, "tab:initials") { actions.setMode(InputMode.INITIALS) }
                     ModeTab("手机输入", state.mode == InputMode.PHONE, "tab:phone") { actions.setMode(InputMode.PHONE) }
                 }
@@ -205,7 +201,7 @@ fun SearchScreen(
                 when {
                     state.person != null -> PersonResults(state, home, posterPx, open, onMenu = { menu = MenuTarget.Media(it, false) }, actions)
                     state.query.isBlank() -> EmptyState(state, actions)
-                    else -> Results(state, home, posterPx, external, open, onMenu = { menu = MenuTarget.Media(it, false) }, actions)
+                    else -> Results(state, home, posterPx, open, onMenu = { menu = MenuTarget.Media(it, false) }, actions)
                 }
             }
         }
@@ -232,7 +228,7 @@ private fun QueryBox(query: String) {
     Row(
         Modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(48.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(Palette.Surface.copy(alpha = 0.85f))
             .border(1.dp, Palette.Outline, RoundedCornerShape(14.dp))
@@ -270,8 +266,8 @@ private fun ModeTab(label: String, selected: Boolean, previewKey: String, onClic
     KeyCap(
         label = label,
         onClick = onClick,
-        width = 120.dp,
-        height = 36.dp,
+        width = (KeyboardWidth - KeyGap) / 2,
+        height = 34.dp,
         selected = selected,
         previewKey = previewKey,
     )
@@ -279,22 +275,25 @@ private fun ModeTab(label: String, selected: Boolean, previewKey: String, onClic
 
 @Composable
 private fun InitialsKeyboard(actions: SearchActions, firstKey: FocusRequester) {
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(KeyGap)) {
         KEY_ROWS.forEachIndexed { rowIndex, row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(KeyGap)) {
                 row.forEachIndexed { index, char ->
                     KeyCap(
                         label = char.toString(),
                         onClick = { actions.type(char.lowercaseChar()) },
+                        width = KeyWidth,
+                        height = KeyHeight,
                         modifier = if (rowIndex == 0 && index == 0) Modifier.focusRequester(firstKey) else Modifier,
                         previewKey = "key:$char",
                     )
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            KeyCap("删除", onClick = actions::backspace, width = 156.dp, previewKey = "key:del")
-            KeyCap("清空", onClick = actions::clear, width = 156.dp, previewKey = "key:clear")
+        val half = (KeyboardWidth - KeyGap) / 2
+        Row(horizontalArrangement = Arrangement.spacedBy(KeyGap)) {
+            KeyCap("删除", onClick = actions::backspace, width = half, height = KeyHeight, previewKey = "key:del")
+            KeyCap("清空", onClick = actions::clear, width = half, height = KeyHeight, previewKey = "key:clear")
         }
     }
 }
@@ -305,7 +304,7 @@ private fun PhonePanel(url: String?) {
     Column {
         Box(
             Modifier
-                .size(176.dp)
+                .size(150.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color.White)
                 .padding(10.dp),
@@ -459,7 +458,6 @@ private fun Results(
     state: SearchState,
     home: HomeActions,
     posterPx: Int,
-    external: List<Pair<String, () -> Unit>>,
     open: (EmbyItem) -> Unit,
     onMenu: (EmbyItem) -> Unit,
     actions: SearchActions,
@@ -478,11 +476,6 @@ private fun Results(
             Spacer(Modifier.width(10.dp))
             Text("还在找…", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
         }
-        Spacer(Modifier.weight(1f))
-        external.forEach { (label, go) ->
-            Spacer(Modifier.width(8.dp))
-            KeyCap(label, onClick = go, width = null, height = 34.dp, previewKey = "ext:$label")
-        }
     }
     if (state.people.isNotEmpty()) {
         Spacer(Modifier.height(8.dp))
@@ -497,7 +490,7 @@ private fun Results(
     }
     Spacer(Modifier.height(6.dp))
     if (state.results.isEmpty() && !state.loading) {
-        NoResults(state.query, external)
+        NoResults(state.query)
     } else {
         ResultGrid(state.results, home, posterPx, open, onMenu)
     }
@@ -616,23 +609,15 @@ private fun PersonCard(person: EmbyItem, imageUrl: String?, onClick: () -> Unit)
 }
 
 @Composable
-private fun NoResults(query: String, external: List<Pair<String, () -> Unit>>) {
+private fun NoResults(query: String) {
     Column(Modifier.padding(top = 30.dp)) {
         val shown = if (query.any { it.code > 0x2E80 }) query else query.uppercase()
         Text("片库里没有「$shown」", style = MaterialTheme.typography.headlineSmall, color = Palette.Text)
         Spacer(Modifier.height(8.dp))
         Text(
-            if (external.isEmpty()) "换几个首字母试试，或者切到「手机输入」直接打中文。" else "换几个首字母试试，或者去别的平台找找：",
+            "换几个首字母试试，或者切到「手机输入」直接打中文片名、演员名。",
             style = MaterialTheme.typography.bodyMedium,
             color = Palette.TextMuted,
         )
-        if (external.isNotEmpty()) {
-            Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                external.forEach { (label, go) ->
-                    ActionCard(title = label, subtitle = "搜「$shown」", onClick = go, width = 180.dp, height = 84.dp, previewKey = "noresult:$label")
-                }
-            }
-        }
     }
 }
