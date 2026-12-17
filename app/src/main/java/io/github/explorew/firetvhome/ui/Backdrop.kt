@@ -206,7 +206,8 @@ internal fun bakePosterStill(poster: Bitmap, w: Int, h: Int): Bitmap {
     val field = softField(poster)
     canvas.drawBitmap(field, null, Rect(0, 0, w, h), paint)
     field.recycle()
-    canvas.drawColor(0x59000000)
+    // Dark enough that the poster, not its echo, is what you look at.
+    canvas.drawColor(0x73000000)
     val pw = (h * poster.width / poster.height.toFloat()).roundToInt().coerceIn(1, w)
     val left = (w - pw) / 2
     val right = left + pw
