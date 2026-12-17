@@ -3,6 +3,8 @@ name: build
 on:
   push:
     branches: [main]
+    # Docs-only changes don't ship a new APK to the TV.
+    paths-ignore: ["**.md", "docs/**", "tools/**"]
   pull_request:
   workflow_dispatch:
 

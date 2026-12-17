@@ -1,0 +1,125 @@
+# 架构与代码地图
+
+根包：`app/src/main/java/io/github/explorew/firetvhome/`
+
+```
+├── App.kt              Application：Coil ImageLoader（统一加 Emby token 请求头，rgb565，内存缓存上限 20%）、崩溃处理器
+├── MainActivity.kt     singleTask；同时注册为 LAUNCHER、LEANBACK_LAUNCHER、HOME；onResume 时恢复 Home 键接管、撤掉过渡遮罩
+├── HomeViewModel.kt    首页状态：内容行、应用、更新、收藏/看过/不感兴趣（乐观更新，失败回滚）
+├── SearchViewModel.kt  搜索状态：本地索引匹配 → 380ms 防抖后补充服务器搜索和演员搜索
+├── RowEdits.kt         纯函数：收藏、看过、不感兴趣之后各行怎么变
+├── core/               纯逻辑，全部有单元测试
+│   ├── ServerUrl       服务器地址规范化和校验
+│   ├── FormCodec       局域网页面的表单解析和 HTML 转义
+│   ├── HomeWindowMatcher  判断一个窗口是不是“亚马逊主页”（排除设置、搜索、弹窗等）
+│   ├── ReleaseVersion  从 Release 标签 v<N> 解析出版本号
+│   ├── Recommender     多组推荐结果轮流穿插
+│   ├── Initials        拼音首字母（多音字最多 8 种组合；英文单词取首字母；数字保留；全角转半角）
+│   └── SearchMatcher   索引条目 IndexedTitle 和打分规则（见下）
+├── data/
+│   ├── Prefs           SharedPreferences 封装（键见下）
+│   ├── Http            共用的 OkHttp 客户端
+│   ├── Diagnostics     事件日志和崩溃记录（lastCrashAt 用 commit 同步写）
+│   ├── AppsRepository  已安装应用、启动、系统设置、应用信息、卸载、startSafely
+│   └── SearchIndex     filesDir/search_index.json；整个片库的片名索引；24 小时后视为过期；原子写入
+├── emby/
+│   ├── EmbyClient      所有 Emby 接口调用（见下）
+│   ├── EmbyLauncher    检测有哪些 Emby 客户端，并按顺序尝试打开深度链接
+│   └── EmbyModels      EmbyItem、UserData、Recommendations……
+├── redirect/           Home 键接管（详见 HOME_TAKEOVER.md）
+│   ├── HomeRedirectService  无障碍服务
+│   ├── RedirectControl      开启、检测、恢复接管；生成 adb 命令；系统版本标签
+│   └── TakeoverReceiver     开机和应用更新后重新开启接管
+├── setup/
+│   ├── LanServer           通用的局域网 HTTP 小服务器（带一次性 token、页面样式）
+│   ├── PhoneSetupServer    手机扫码登录，端口 8765
+│   ├── PhoneSearchServer   手机输入搜索，端口 8766（输入停 250ms 后提交，等中文输入法确认后才发）
+│   └── QrCode              zxing 生成二维码
+├── update/Updater      查 GitHub 最新 Release → 下载（带进度）→ 通过 FileProvider 安装（必要时先引导开启“允许安装未知应用”）
+└── ui/                 Compose for TV 界面（见第 5 节）
+```
+
+## 1. 首页数据流
+
+- `HomeViewModel.onResume()` 按间隔刷新：
+  - 应用列表：10 分钟；
+  - 内容行：90 秒；
+  - 检查更新：6 小时；
+  - 推荐：单独缓存 6 小时，存在 `Prefs.recommendationsJson` 里。
+- 内容行的顺序：继续观看、接着看下一集、我的收藏（标题“我的收藏”）、为你推荐、最近添加。被点过“不感兴趣”的片子会被过滤掉。
+- 内容行整体缓存在 `filesDir/rows_cache.json`，冷启动时先显示缓存。
+- 收藏、看过、不感兴趣都是**乐观更新**：先由 `RowEdits` 改界面，再调接口，失败就回滚并弹出提示（toast，通过 `messages` 这个 SharedFlow 发出）。
+- 登录或退出时会清空搜索索引（`SearchIndex.clear`）。
+
+## 2. Emby 接口（都在 `/emby` 下）
+
+| 用途 | 接口 |
+|---|---|
+| 登录 | `Users/AuthenticateByName` |
+| 继续观看、下一集、最近添加 | `Users/{id}/Items/Resume`、`Shows/NextUp`、`Users/{id}/Items/Latest` |
+| 推荐 | `Items/{id}/Similar` |
+| 收藏 | `Users/{id}/Items?Filters=IsFavorite` |
+| 改收藏、看过 | `Users/{id}/FavoriteItems/{item}`、`PlayedItems/{item}`：POST 添加，DELETE 删除；如果 DELETE 不行，退回 `POST …/Delete` |
+| 搜索 | `Items?SearchTerm=`、`Persons`、`Items?PersonIds=`、`Items?Ids=`；索引用分页拉取，每页 4000，最多 6 万 |
+
+- 请求头：`X-Emby-Authorization: Emby UserId=…, Client="FireTV Home", Device="Fire TV", DeviceId=…, Version=…`，另加 `X-Emby-Token`。
+- 图片地址：`posterUrl`、`thumbUrl`、`backdropUrl`、`logoUrl`，统一按卡片的像素尺寸请求，避免下载大图再缩小。
+- 错误提示都是中文，会直接显示给用户。
+
+## 3. 打开影片（`EmbyLauncher.open`）
+
+按顺序尝试：
+1. `embyatv://tv.emby.embyatv/play/{itemId}`：改版 Android TV 客户端，打开详情页；
+2. `emby://items/{serverId}/{itemId}`；
+3. 直接启动客户端 App。
+
+用户可以在设置里指定用哪个客户端。`<queries>` 里声明了 `embyatv` 和 `emby` 这两个 scheme，否则 Android 11 以上看不到这些 App。
+
+## 4. 搜索打分（`SearchMatcher`）
+
+| 匹配方式 | 分数 |
+|---|---|
+| 首字母完全相同 | 120 |
+| 首字母前缀 | 100 |
+| 去掉空格和标点后的前缀 | 95 |
+| 包含（关键词至少 2 个字符） | 70 / 60 |
+| 中文查询：前缀 | 100 |
+| 中文查询：包含 | 80 |
+
+分数相同时依次比较：首字母更短的优先、年份更新的优先、最后按名字。
+
+## 5. 界面（`ui/`）
+
+| 文件 | 内容 |
+|---|---|
+| `AppRoot` | 页面切换：HOME、SEARCH、SETTINGS、PHONE_LOGIN、MANUAL_LOGIN |
+| `HomeScreen` | 顶栏、聚光灯（198dp 高）、内容行列表；长按菜单的目标 `MenuTarget` 和 `ItemMenu`（搜索页也复用）；≡ 键也能打开菜单（`menuKey`） |
+| `Cards` | `TvCard`（自己画焦点：放大 1.06、白色描边、提到最上层）、`PosterCard`、`WideCard`、`AppCard`、`ActionCard`、`RemoteImage` |
+| `ScrollSpecs` | 横向行只在焦点接近边缘时才滚动，并忽略卡片放大带来的尺寸变化 |
+| `Ambient` | 从海报取主色（Palette），返回 `State<Color>`，只在绘制阶段读取 |
+| `ActionMenu` | 右侧滑出的菜单面板 |
+| `SearchScreen` | 首字母键盘、手机二维码、结果网格、演员作品 |
+| `SettingsScreen` | 设置和诊断信息；每 1.5 秒重新读取一次接管状态 |
+| `LoginScreens` | 手机扫码登录和手动登录 |
+| `HomeActions` | 界面到 ViewModel 的接口，方便测试时替换成假的实现 |
+| `Preview` | 截图测试用的 CompositionLocal |
+
+## 6. 偏好设置（`Prefs`）
+
+- Emby 会话：`embyServer`、`embyUserId`、`embyUserName`、`embyToken`、`embyServerId`、`deviceId`
+- 偏好：`embyClientPackage`、`favoriteApps`（固定的应用）、`showBackdrops`
+- 接管：`redirectEnabled`、`redirectPausedUntil`、`bootLaunchedFor`
+- 推荐：`recommendationsJson`、`recommendationsTime`、`dismissedIds`（最多 500 个）
+- 其他：`recentSearches`（最多 8 条）、`lastCrashAt`
+
+## 7. 权限（Manifest）
+
+| 权限 | 用途 |
+|---|---|
+| `INTERNET` | 访问 Emby、GitHub |
+| `REQUEST_INSTALL_PACKAGES` | 自动更新 |
+| `REQUEST_DELETE_PACKAGES` | 从长按菜单卸载应用 |
+| `WRITE_SECURE_SETTINGS` | 自己开启无障碍服务；需要用 adb 授权 |
+| `RECEIVE_BOOT_COMPLETED` | 开机后恢复接管 |
+
+另外还有：一个无障碍服务（只监听亚马逊启动器），一个 FileProvider（`${applicationId}.files`，只开放 `cache/updates/`）。

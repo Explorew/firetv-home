@@ -58,6 +58,8 @@ https://github.com/Explorew/firetv-home/releases/latest/download/firetv-home.apk
 
 ## 开发
 
+**接手开发（人或 coding agent）请先读 [`AGENTS.md`](AGENTS.md)**，再按需读 [`docs/`](docs/)：项目说明、开发与发布流程、架构、Home 键接管、性能经验、决定记录、路线图和调研。
+
 - Kotlin + Jetpack Compose for TV，minSdk 25（Fire OS 6+），无 Google Play 依赖。
 - 每次推送到 `main`，GitHub Actions 会运行单元测试、打包签名版 APK 并发布 Release（`v<构建号>`）。
 - 签名密钥以加密形式保存在 `signing/release.p12.enc`，解密口令在仓库的 Actions Secret `SIGNING_PASSPHRASE` 里。没有这个口令的构建不会被发布。
