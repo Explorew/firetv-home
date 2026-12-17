@@ -38,6 +38,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -87,6 +92,11 @@ fun ActionMenu(
     val slidePx = with(LocalDensity.current) { 32.dp.toPx() }
     val first = remember { FocusRequester() }
     var closing by remember { mutableStateOf(false) }
+    // The menu opens while select is still held down (long press). Its key repeats and the
+    // final release must not fire the first action, so select is ignored until a fresh press
+    // starts inside the menu. (dpadClickable also ignores a release without its own press;
+    // this is the second lock on the same door.)
+    var armed by remember { mutableStateOf(false) }
 
     val close: (MenuAction?) -> Unit = { action ->
         if (!closing) {
@@ -113,6 +123,17 @@ fun ActionMenu(
     Box(
         Modifier
             .fillMaxSize()
+            .onPreviewKeyEvent { event ->
+                val isSelect = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
+                when {
+                    !isSelect -> false
+                    event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0 -> {
+                        armed = true
+                        false
+                    }
+                    else -> !armed
+                }
+            }
             .drawBehind { drawRect(Color.Black, alpha = DIM * shown.value.coerceIn(0f, 1f)) },
     ) {
         Column(
