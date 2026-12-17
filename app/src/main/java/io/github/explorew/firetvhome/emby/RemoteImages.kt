@@ -2,6 +2,7 @@ package io.github.explorew.firetvhome.emby
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /**
  * What `GET /Items/{id}/RemoteImages` returns: the images the server's metadata providers
@@ -12,6 +13,8 @@ data class RemoteImagesResult(
     @SerialName("Images") val images: List<RemoteImage> = emptyList(),
     @SerialName("TotalRecordCount") val total: Int = 0,
     @SerialName("Providers") val providers: List<String> = emptyList(),
+    /** The start of the server's answer as received, for diagnostics. */
+    @Transient val raw: String = "",
 )
 
 @Serializable

@@ -42,7 +42,9 @@ import kotlinx.coroutines.withContext
  */
 internal object RemoteArt {
     private const val TAG = "FireTvArt"
-    private const val PREFS = "remote_art"
+    private const val PREFS = "remote_art_v2"
+    /** v0.1.37 also remembered answers where the server had asked no provider at all. */
+    private const val OLD_PREFS = "remote_art"
     private const val FOUND_MS = 30L * 24 * 3600 * 1000
     private const val NONE_MS = 3L * 24 * 3600 * 1000
     private const val MAX_LOG = 40
@@ -70,6 +72,9 @@ internal object RemoteArt {
     /** Ids already looked up this run, or known to have nothing (guarded by [mutex]). */
     private val attempted = HashSet<String>()
     private var loaded = false
+
+    /** The server's own provider list is asked for once per run, the first time it offers nothing. */
+    private var providersChecked = false
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
 
     /** Restores what earlier runs found. Call once when the home screen starts. */
@@ -77,17 +82,27 @@ internal object RemoteArt {
         if (loaded) return@withLock
         loaded = true
         val now = System.currentTimeMillis()
-        val entries = withContext(Dispatchers.IO) { prefs(context).all }
+        val entries = withContext(Dispatchers.IO) {
+            runCatching { context.applicationContext.deleteSharedPreferences(OLD_PREFS) }
+            prefs(context).all
+        }
         val restored = HashMap<String, String>()
+        var none = 0
         entries.forEach { (key, value) ->
             val parts = (value as? String)?.split('|', limit = 3) ?: return@forEach
             val at = parts.getOrNull(1)?.toLongOrNull() ?: return@forEach
             when (parts[0]) {
                 "F" -> if (now - at < FOUND_MS) parts.getOrNull(2)?.let { restored[key] = it }
-                "N" -> if (now - at < NONE_MS) attempted += key
+                "N" -> if (now - at < NONE_MS) {
+                    attempted += key
+                    none++
+                }
             }
         }
         found.putAll(restored)
+        if (restored.isNotEmpty() || none > 0) {
+            note("已存的结果：找到 ${restored.size} 部，没有 $none 部（存着的不会重查）")
+        }
     }
 
     /**
@@ -102,6 +117,7 @@ internal object RemoteArt {
         probeWidth: Int,
         probeHeight: Int,
         fetch: suspend (String) -> RemoteImagesResult,
+        providers: suspend (String) -> String,
     ) {
         if (stopped != null || found.containsKey(key)) return
         mutex.withLock {
@@ -132,9 +148,23 @@ internal object RemoteArt {
             val url = pickLandscape(result.images)
             if (url == null) {
                 count(none = 1, ms = serverMs)
-                persist(context, key, null)
-                val providers = result.providers.joinToString("、").ifEmpty { "未注明" }
-                note("《$title》没有可用的横版图：服务器给了 ${result.images.size} 张候选（来源：$providers），${serverMs}ms")
+                // Worth remembering only if the server actually asked its providers.
+                val checked = result.providers.isNotEmpty() || result.images.isNotEmpty()
+                if (checked) persist(context, key, null)
+                val sources = result.providers.joinToString("、").ifEmpty { "未注明" }
+                var line = "《$title》没有可用的横版图：服务器给了 ${result.images.size} 张候选（来源：$sources），${serverMs}ms"
+                if (!checked && !providersChecked) {
+                    providersChecked = true
+                    val offered = try {
+                        providers(key)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        "查询失败：${e.message.orEmpty()}"
+                    }
+                    line += "。服务器原始回答：${oneLine(result.raw)}。这部片可用的图片来源：${oneLine(offered)}"
+                }
+                note(line)
                 return
             }
             val imageStarted = SystemClock.elapsedRealtime()
@@ -247,5 +277,7 @@ internal fun sizedArtUrl(url: String, width: Int): String {
     }
     return url.substring(0, start) + size + url.substring(end)
 }
+
+private fun oneLine(text: String): String = text.replace(Regex("\\s+"), " ").take(200).ifEmpty { "（空）" }
 
 private fun hostOf(url: String): String = runCatching { URI(url).host }.getOrNull() ?: "?"

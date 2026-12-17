@@ -35,6 +35,9 @@ interface HomeActions {
 
     /** Landscape images the server's metadata providers offer for [itemId] (see RemoteArt). */
     suspend fun remoteBackdrops(itemId: String): RemoteImagesResult
+
+    /** The server's image providers for [itemId], as raw text (diagnostics only). */
+    suspend fun remoteArtProviders(itemId: String): String
     fun openSeries(item: EmbyItem): Boolean
     fun openAppInfo(app: AppEntry): Boolean
     fun uninstall(app: AppEntry): Boolean
@@ -69,6 +72,7 @@ class ViewModelHomeActions(private val vm: HomeViewModel, private val context: C
     override fun dismiss(item: EmbyItem) = vm.dismiss(item)
     override fun removeFromQueue(item: EmbyItem) = vm.removeFromQueue(item)
     override suspend fun remoteBackdrops(itemId: String) = vm.emby.remoteImages(itemId, "Backdrop")
+    override suspend fun remoteArtProviders(itemId: String) = vm.emby.remoteImageProviders(itemId)
     override fun openSeries(item: EmbyItem): Boolean {
         val seriesId = item.seriesId ?: return false
         return EmbyLauncher.open(context, item.copy(id = seriesId, type = "Series"), prefs)

@@ -234,7 +234,10 @@ fun HomeScreen(
                 .flatMap { it.items }
                 .filter { !it.isPlaceholder && actions.thumbUrl(it, widePx) == null }
                 .forEach { item ->
-                    RemoteArt.lookUp(context, artKey(item), item.displayTitle, widePx, wideHeightPx, actions::remoteBackdrops)
+                    RemoteArt.lookUp(
+                        context, artKey(item), item.displayTitle, widePx, wideHeightPx,
+                        actions::remoteBackdrops, actions::remoteArtProviders,
+                    )
                 }
         }
         LaunchedEffect(spot) {
@@ -243,7 +246,10 @@ fun HomeScreen(
                 if (!showBackdropsNow || item.isPlaceholder || actions.backdropUrl(item, BACKDROP_WIDTH_PX) != null) return@collectLatest
                 delay(ART_LOOKUP_DELAY_MS)
                 artScope.launch {
-                    RemoteArt.lookUp(context, artKey(item), item.displayTitle, widePx, wideHeightPx, actions::remoteBackdrops)
+                    RemoteArt.lookUp(
+                        context, artKey(item), item.displayTitle, widePx, wideHeightPx,
+                        actions::remoteBackdrops, actions::remoteArtProviders,
+                    )
                 }
             }
         }

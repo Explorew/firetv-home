@@ -316,6 +316,7 @@ class WalkthroughTest {
         override fun dismiss(item: EmbyItem) = Unit
         override fun removeFromQueue(item: EmbyItem) = Unit
         override suspend fun remoteBackdrops(itemId: String) = RemoteImagesResult()
+        override suspend fun remoteArtProviders(itemId: String) = ""
         override fun openSeries(item: EmbyItem) = true
         override fun openAppInfo(app: AppEntry) = true
         override fun uninstall(app: AppEntry) = true
