@@ -36,7 +36,7 @@ https://github.com/Explorew/firetv-home/releases/latest/download/firetv-home.apk
    adb shell pm grant io.github.explorew.firetvhome android.permission.WRITE_SECURE_SETTINGS
    ```
 
-   **Fire OS 14（Android 14，例如 2026 款 TCL QM64L）还要再加一条**，否则系统的“受限设置”会把自己安装的应用的无障碍服务当场撤销：
+   **Fire OS 14（Android 14，例如 2026 年的 TCL Fire TV 电视）还要再加一条**，否则系统的“受限设置”会把自己安装的应用的无障碍服务当场撤销：
 
    ```
    adb shell appops set io.github.explorew.firetvhome ACCESS_RESTRICTED_SETTINGS allow

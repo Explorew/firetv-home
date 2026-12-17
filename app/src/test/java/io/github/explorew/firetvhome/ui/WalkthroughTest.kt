@@ -414,7 +414,7 @@ class WalkthroughTest {
             crash = null,
             events = emptyList(),
             adbCommand = "adb shell \"pm grant io.github.explorew.firetvhome android.permission.WRITE_SECURE_SETTINGS; appops set io.github.explorew.firetvhome ACCESS_RESTRICTED_SETTINGS allow\"",
-            systemLabel = "AFTCHE92D8 · Fire OS 14 · Android 14 (API 34)",
+            systemLabel = "Fire TV · Fire OS 14 · Android 14 (API 34)",
         )
     }
 }
