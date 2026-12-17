@@ -62,7 +62,7 @@ import kotlinx.coroutines.withContext
  *
  * Every lookup is written to [log] (设置 → 诊断) and to logcat (`adb logcat -s FireTvArt`).
  */
-internal object TmdbArt {
+object TmdbArt {
     private const val TAG = "FireTvArt"
     private const val PREFS = "tmdb_art_v1"
 
