@@ -63,8 +63,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -604,20 +604,32 @@ private fun formatRuntime(minutes: Int): String = when {
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
-private fun CardRow(
+internal fun CardRow(
     title: String,
     subtitle: String?,
     gap: Dp,
     modifier: Modifier = Modifier,
     content: LazyListScope.() -> Unit,
 ) {
+    // Compose 1.7's focusRestorer pins a lazy item and can release it twice when a
+    // row refreshes off focus. Save only the keyed child's identity, not its handle.
+    val rowFocus = remember { FocusRequester() }
     Column(modifier.fillMaxWidth()) {
         RowHeader(title, subtitle, Modifier.padding(start = Edge, end = Edge, bottom = 2.dp))
         CompositionLocalProvider(LocalBringIntoViewSpec provides rememberEdgeScrollSpec(lead = Edge, trail = RowTrail)) {
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusRestorer(),
+                    .focusRequester(rowFocus)
+                    .focusProperties {
+                        exit = {
+                            rowFocus.saveFocusedChild()
+                            FocusRequester.Default
+                        }
+                        enter = {
+                            if (rowFocus.restoreFocusedChild()) FocusRequester.Cancel else FocusRequester.Default
+                        }
+                    },
                 contentPadding = PaddingValues(horizontal = Edge, vertical = RowPadding),
                 horizontalArrangement = Arrangement.spacedBy(gap),
                 content = content,

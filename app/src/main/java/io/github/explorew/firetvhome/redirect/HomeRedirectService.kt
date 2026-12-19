@@ -17,6 +17,7 @@ import io.github.explorew.firetvhome.MainActivity
 import io.github.explorew.firetvhome.core.HomeWindowMatcher
 import io.github.explorew.firetvhome.data.Diagnostics
 import io.github.explorew.firetvhome.data.Prefs
+import java.lang.ref.WeakReference
 
 /**
  * Fire OS will not let a third-party app become the Home app, so this service watches for
@@ -41,7 +42,7 @@ class HomeRedirectService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         prefs = Prefs(this)
-        instance = this
+        instance = WeakReference(this)
         Diagnostics.log("主页接管服务已启动")
         launchAfterBootIfNeeded()
     }
@@ -52,30 +53,38 @@ class HomeRedirectService : AccessibilityService() {
         val cls = event.className?.toString()
         val isHome = HomeWindowMatcher.isAmazonHome(pkg, cls)
         Diagnostics.log("${if (isHome) "→ 接管" else "忽略"}  $pkg / $cls")
-        if (!isHome || !::prefs.isInitialized) return
-        if (!prefs.redirectEnabled) return
-        if (System.currentTimeMillis() < prefs.redirectPausedUntil) return
-        // Crash-loop guard: if FireTV Home crashed moments ago, let Amazon's home stay up
-        // instead of relaunching a possibly broken app on every Home press.
-        if (System.currentTimeMillis() - prefs.lastCrashAt in 0 until CRASH_COOLDOWN_MS) {
-            Diagnostics.log("刚发生过崩溃，暂停接管")
-            return
-        }
+        if (!isHome || !canLaunch()) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastLaunchAt < DEBOUNCE_MS) return
         lastLaunchAt = now
         bringBack("Home 键")
     }
 
+    /** Delayed boot and retry callbacks must respect the same escape hatches as Home. */
+    private fun canLaunch(): Boolean {
+        if (instance?.get() !== this || !prefs.redirectEnabled) return false
+        val now = System.currentTimeMillis()
+        if (now < prefs.redirectPausedUntil) return false
+        // Crash-loop guard: if FireTV Home crashed moments ago, let Amazon's home stay up
+        // instead of relaunching a possibly broken app on every Home press.
+        if (now - prefs.lastCrashAt in 0 until CRASH_COOLDOWN_MS) {
+            Diagnostics.log("刚发生过崩溃，暂停接管")
+            return false
+        }
+        return true
+    }
+
     /** Fire TV shows Amazon's home after a cold boot; take over once per boot. */
     private fun launchAfterBootIfNeeded() {
-        if (!prefs.redirectEnabled) return
+        if (!canLaunch()) return
         val uptime = SystemClock.elapsedRealtime()
         if (uptime > BOOT_WINDOW_MS) return
         val bootId = (System.currentTimeMillis() - uptime) / 60_000
         if (prefs.bootLaunchedFor == bootId) return
         prefs.bootLaunchedFor = bootId
-        main.postDelayed({ bringBack("开机") }, 1_500)
+        // The launcher's window event can win this race. Avoid a second intent
+        // that would reset the user's focus after the home screen already appeared.
+        main.postDelayed({ if (lastHomeShownAt == 0L && canLaunch()) bringBack("开机") }, 1_500)
     }
 
     private fun bringBack(reason: String) {
@@ -86,10 +95,16 @@ class HomeRedirectService : AccessibilityService() {
             val launchedAt = SystemClock.elapsedRealtime()
             start(intent, reason)
             main.postDelayed({
-                if (lastHomeShownAt >= launchedAt) return@postDelayed
+                if (lastHomeShownAt >= launchedAt || !canLaunch()) return@postDelayed
                 Diagnostics.log("直接切回没有成功，改用遮罩再试")
                 // Retry once the cover has been drawn: from then on the app counts as visible.
-                if (showCover()) main.postDelayed({ start(intent, "$reason·重试") }, 120)
+                if (showCover()) main.postDelayed({
+                    if (lastHomeShownAt < launchedAt && canLaunch()) {
+                        start(intent, "$reason·重试")
+                    } else {
+                        hideCover()
+                    }
+                }, 120)
             }, FALLBACK_AFTER_MS)
         } else {
             // Android 9 and older hold direct launches for 5 s after Home; a launch that
@@ -170,7 +185,7 @@ class HomeRedirectService : AccessibilityService() {
     private fun release() {
         hideCover()
         main.removeCallbacksAndMessages(null)
-        if (instance === this) instance = null
+        if (instance?.get() === this) instance = null
     }
 
     companion object {
@@ -181,15 +196,15 @@ class HomeRedirectService : AccessibilityService() {
         private const val BOOT_WINDOW_MS = 4 * 60 * 1000L
         private const val COVER_COLOR = 0xFF0B0D12.toInt()
 
-        @Volatile private var instance: HomeRedirectService? = null
+        @Volatile private var instance: WeakReference<HomeRedirectService>? = null
         @Volatile private var lastHomeShownAt = 0L
 
-        val isConnected: Boolean get() = instance != null
+        val isConnected: Boolean get() = instance?.get() != null
 
         /** Called when FireTV Home is on screen: lift the cover once our first frame is up. */
         fun onHomeShown() {
             lastHomeShownAt = SystemClock.elapsedRealtime()
-            val service = instance ?: return
+            val service = instance?.get() ?: return
             if (service.cover == null) return
             service.main.postDelayed({ service.hideCover() }, 90)
         }

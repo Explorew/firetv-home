@@ -104,6 +104,17 @@ class WalkthroughTest {
     @Test
     fun home14Favorites() = home("14_favorites_row", library, focus = "item:fav-r6", scroll = 1)
 
+    /** Returning to a refreshed row after its previously focused movie was removed. */
+    @Test
+    fun home18AfterRefresh() = home(
+        "18_home_after_refresh",
+        library.copy(rows = library.rows.map { row ->
+            if (row.kind == RowKind.RECOMMENDED) row.copy(items = row.items.filterNot { it.id == "r3" }) else row
+        }),
+        focus = "item:r4",
+        scroll = 2,
+    )
+
     @Test
     fun home15MediaMenu() = home("15_long_press_menu", library, focus = "menu:open", scroll = 2, menu = "item:r3")
 

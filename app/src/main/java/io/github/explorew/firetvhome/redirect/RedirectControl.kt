@@ -1,7 +1,6 @@
 package io.github.explorew.firetvhome.redirect
 
 import android.Manifest
-import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.AppOpsManager
 import android.content.ComponentName
 import android.content.Context
@@ -9,15 +8,16 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Process
+import android.os.SystemClock
 import android.provider.Settings
-import android.view.accessibility.AccessibilityManager
 import io.github.explorew.firetvhome.core.HomeWindowMatcher
 import io.github.explorew.firetvhome.data.AppsRepository
 import io.github.explorew.firetvhome.data.Diagnostics
 import io.github.explorew.firetvhome.data.Prefs
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Turns the Home-button service on and keeps it on.
@@ -36,7 +36,7 @@ object RedirectControl {
     private const val PAUSE_MS = 5 * 60 * 1000L
     private const val OP_RESTRICTED_SETTINGS = "android:access_restricted_settings"
     private val mutex = Mutex()
-    @Volatile private var lastRearmAt = 0L
+    private var lastRearmAt: Long? = null // elapsed realtime, guarded by mutex
 
     fun component(context: Context) = ComponentName(context, HomeRedirectService::class.java)
 
@@ -83,16 +83,8 @@ object RedirectControl {
             return listOfNotNull(Build.MODEL, fireOs, android).joinToString(" · ")
         }
 
-    /** True when the system has actually bound the service (not just listed it). */
-    fun isServiceRunning(context: Context): Boolean {
-        if (HomeRedirectService.isConnected) return true
-        val manager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager ?: return false
-        val me = component(context)
-        return manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).any {
-            val info = it.resolveInfo?.serviceInfo
-            info != null && info.packageName == me.packageName && info.name == me.className
-        }
-    }
+    /** Use the same connection callback for the settings page and automatic repair. */
+    val isServiceRunning: Boolean get() = HomeRedirectService.isConnected
 
     fun isServiceEnabled(context: Context): Boolean {
         val enabled = Settings.Secure.getString(
@@ -131,74 +123,67 @@ object RedirectControl {
         data class Rejected(val reason: String) : EnableResult
     }
 
-    /**
-     * Writes the setting, then watches for a few seconds to see what the system does with
-     * it: binds it, leaves it pending, or takes it back.
-     */
-    suspend fun enable(context: Context): EnableResult = mutex.withLock {
-        if (!canSelfEnable(context)) return EnableResult.NoPermission
-        val written = try {
-            writeEnabled(context, on = true)
-        } catch (e: SecurityException) {
-            Diagnostics.log("开启主页接管失败：${e.message}")
-            return EnableResult.Rejected(e.message ?: "没有权限")
-        }
-        if (!written) return EnableResult.Rejected("系统没有保存这个设置")
-        Diagnostics.log("已写入无障碍设置，等待系统启动服务")
-        repeat(16) {
-            delay(250)
-            if (isServiceRunning(context)) return EnableResult.Running.also { Diagnostics.log("主页接管服务已在运行") }
-            if (!isServiceEnabled(context)) return revoked(context)
-        }
-        // Listed but not bound: re-writing the same value changes nothing, so take it off
-        // and put it back, which makes Android look at it again.
-        toggle(context)
-        repeat(12) {
-            delay(250)
-            if (isServiceRunning(context)) return EnableResult.Running
-            if (!isServiceEnabled(context)) return revoked(context)
-        }
-        Diagnostics.log("无障碍设置还在，但系统没有启动服务")
-        EnableResult.Pending
+    suspend fun enable(context: Context): EnableResult = withContext(Dispatchers.IO) {
+        mutex.withLock { recover(context, "手动开启") { true } }
     }
 
-    private fun revoked(context: Context): EnableResult {
-        val restricted = isRestricted(context)
-        Diagnostics.log(if (restricted) "系统撤销了无障碍设置：受限设置未允许" else "系统撤销了无障碍设置")
-        return if (restricted) EnableResult.Restricted else EnableResult.Rejected("系统撤销了这个设置")
-    }
-
-    /**
-     * Puts the service back after an update, a reboot or a system kill. Cheap when nothing
-     * is wrong; called from app start, resume, boot and package-replaced.
-     */
+    /** Never queue a second repair behind a slow bind, especially inside a boot receiver. */
     suspend fun rearm(context: Context, reason: String, force: Boolean = false) {
-        val prefs = Prefs(context)
-        if (!prefs.redirectEnabled || !canSelfEnable(context)) return
-        if (isServiceRunning(context)) return
-        val now = System.currentTimeMillis()
-        if (!force && now - lastRearmAt < 20_000) return
-        lastRearmAt = now
-        mutex.withLock {
-            try {
-                if (!isServiceEnabled(context)) {
-                    Diagnostics.log("重新开启主页接管（$reason）")
-                    writeEnabled(context, on = true)
-                } else {
-                    Diagnostics.log("主页接管未运行，重新挂上（$reason）")
-                    toggle(context)
-                }
-                prepareLaunchPath(context)
-            } catch (e: SecurityException) {
-                Diagnostics.log("重新开启失败：${e.message}")
+        if (isServiceRunning || !mutex.tryLock()) return
+        try {
+            withContext(Dispatchers.IO) {
+                val prefs = Prefs(context)
+                fun wanted() = prefs.redirectEnabled && System.currentTimeMillis() >= prefs.redirectPausedUntil
+                if (!wanted() || isServiceRunning) return@withContext
+                val now = SystemClock.elapsedRealtime()
+                val last = lastRearmAt
+                if (!force && last != null && now - last < 20_000) return@withContext
+                recover(context, reason, ::wanted)
+                lastRearmAt = now
             }
+        } finally {
+            mutex.unlock()
         }
     }
 
-    private suspend fun toggle(context: Context) {
-        writeEnabled(context, on = false)
-        delay(400)
-        writeEnabled(context, on = true)
+    private suspend fun recover(context: Context, reason: String, wanted: () -> Boolean): EnableResult {
+        val result = try {
+            if (!canSelfEnable(context)) {
+                EnableResult.NoPermission
+            } else {
+                // The service runs in this process. Wait for its callback, even if the
+                // system's enabled-service list is ahead of it during startup.
+                val recovery = HomeRecovery(
+                    allowed = wanted,
+                    listed = { isServiceEnabled(context) },
+                    connected = { isServiceRunning },
+                    write = { writeEnabled(context, it) },
+                )
+                when (recovery.run()) {
+                    HomeRecovery.Result.CONNECTED -> EnableResult.Running
+                    HomeRecovery.Result.PENDING -> EnableResult.Pending
+                    HomeRecovery.Result.STOPPED -> return EnableResult.Rejected("已暂停或关闭接管")
+                    HomeRecovery.Result.REVOKED -> if (isRestricted(context)) {
+                        EnableResult.Restricted
+                    } else {
+                        EnableResult.Rejected("系统撤销了这个设置")
+                    }
+                    HomeRecovery.Result.REJECTED -> EnableResult.Rejected("系统没有保存这个设置")
+                }
+            }
+        } catch (e: SecurityException) {
+            EnableResult.Rejected("系统拒绝访问无障碍设置")
+        }
+        val status = when (result) {
+            EnableResult.Running -> "服务已连接"
+            EnableResult.Pending -> "设置仍在，重试后服务仍未连接"
+            EnableResult.NoPermission -> "没有写设置权限"
+            EnableResult.Restricted -> "受限设置未允许，系统已撤销服务"
+            is EnableResult.Rejected -> result.reason
+        }
+        Diagnostics.logHomeRecovery(context, "主页接管（$reason）$status")
+        if (result == EnableResult.Running) prepareLaunchPath(context)
+        return result
     }
 
     /** Adds or removes this app's service in the system list, keeping everyone else's. */

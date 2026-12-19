@@ -10,7 +10,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** In-memory event log shown on the settings page, plus a persisted last-crash report. */
+/** Events stay in memory except the last Home recovery result and last-crash report. */
 object Diagnostics {
     private const val MAX_EVENTS = 30
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
@@ -19,13 +19,28 @@ object Diagnostics {
 
     fun log(message: String) {
         val line = "${synchronized(timeFormat) { timeFormat.format(Date()) }}  $message"
+        addLine(line)
+    }
+
+    private fun addLine(line: String) {
         while (true) {
             val current = _events.value
             if (_events.compareAndSet(current, (listOf(line) + current).take(MAX_EVENTS))) return
         }
     }
 
+    /** Only pass fixed status messages. Never store window events or exception text here. */
+    fun logHomeRecovery(context: Context, message: String) {
+        val time = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date())
+        val line = "$time  $message"
+        addLine(line)
+        context.getSharedPreferences("home_diagnostics", Context.MODE_PRIVATE)
+            .edit().putString("last_recovery", line).apply()
+    }
+
     fun installCrashHandler(context: Context) {
+        context.getSharedPreferences("home_diagnostics", Context.MODE_PRIVATE)
+            .getString("last_recovery", null)?.let { addLine("上次记录  $it") }
         val file = crashFile(context)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->

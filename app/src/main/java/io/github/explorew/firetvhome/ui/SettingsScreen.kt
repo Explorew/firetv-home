@@ -143,7 +143,7 @@ fun SettingsRoute(
     val ui = remember(tick, events, enabling, clients, state.pushPairCount, tmdbVersion) {
         SettingsUi(
             serviceEnabled = RedirectControl.isServiceEnabled(context),
-            serviceRunning = RedirectControl.isServiceRunning(context),
+            serviceRunning = RedirectControl.isServiceRunning,
             canSelfEnable = RedirectControl.canSelfEnable(context),
             redirectOn = prefs.redirectEnabled,
             clients = clients,
