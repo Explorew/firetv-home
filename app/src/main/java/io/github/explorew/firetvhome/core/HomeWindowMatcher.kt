@@ -11,7 +11,7 @@ object HomeWindowMatcher {
     private val excluded = listOf(
         "setting", "quick", "notification", "profile", "dialog", "panel", "sleep",
         "search", "voice", "alexa", "keyboard", "overlay", "toast", "popup", "menu",
-        "parental", "pin", "oobe", "registration", "signin", "login",
+        "parental", "pin", "oobe", "registration", "signin", "login", "input", "sourcepicker",
     )
 
     fun isAmazonHome(packageName: String?, className: String?): Boolean {

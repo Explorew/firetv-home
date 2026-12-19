@@ -23,6 +23,8 @@
 
     <!-- Android 11+ package visibility: launchable apps and Emby deep-link handlers. -->
     <queries>
+        <!-- Check whether the stock Inputs picker shares the Home activity. -->
+        <package android:name="com.amazon.tv.launcher" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

@@ -43,6 +43,8 @@ class HomeWindowMatcherTest {
     @Test
     fun leavesOtherWindowsAlone() {
         assertFalse(HomeWindowMatcher.isAmazonHome(launcher, "com.amazon.tv.launcher.ui.SearchActivity"))
+        assertFalse(HomeWindowMatcher.isAmazonHome(launcher, "com.amazon.tv.launcher.ui.InputsActivity"))
+        assertFalse(HomeWindowMatcher.isAmazonHome(launcher, "com.amazon.tv.launcher.ui.SourcePickerActivity"))
         assertFalse(HomeWindowMatcher.isAmazonHome(launcher, "com.amazon.tv.launcher.settings.SettingsActivity"))
         assertFalse(HomeWindowMatcher.isAmazonHome(launcher, "com.amazon.tv.launcher.quicksettings.QuickSettingsActivity"))
         assertFalse(HomeWindowMatcher.isAmazonHome(launcher, "android.widget.FrameLayout"))

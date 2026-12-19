@@ -4,8 +4,10 @@ import android.accessibilityservice.AccessibilityService
 import android.app.AlarmManager
 import android.app.KeyguardManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.PixelFormat
 import android.media.AudioManager
 import android.os.Build
@@ -16,6 +18,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import androidx.core.content.ContextCompat
 import io.github.explorew.firetvhome.MainActivity
 import io.github.explorew.firetvhome.core.HomeWindowMatcher
 import io.github.explorew.firetvhome.data.Diagnostics
@@ -25,8 +28,9 @@ import java.lang.ref.WeakReference
 /**
  * Fire OS will not let a third-party app become the Home app, so this service watches for
  * Amazon's home screen coming to the front and immediately brings FireTV Home back on top.
- * It receives only window-state events from Amazon's launcher package (see
- * res/xml/home_redirect_service.xml), never reads screen content and does no polling.
+ * Accessibility events are restricted to window-state changes in Amazon's launcher.
+ * On TVs where Inputs shares its activity, a system Home signal disambiguates the two.
+ * No screen content, key filtering or polling is needed.
  *
  * Where the system lets a bound accessibility service bring its app to the front directly
  * (Fire OS 14 does), that is all it does: no extra drawing, no flash. If FireTV Home isn't
@@ -41,14 +45,51 @@ class HomeRedirectService : AccessibilityService() {
     private var lastLaunchAt = 0L
     private var cover: View? = null
     private val removeCover = Runnable { hideCover() }
+    private var homeKey: HomeKeyGate? = null
+    private val homeFallback = Runnable {
+        // Pressing Home from the Inputs tab can reuse the window without a new event.
+        if (homeKey?.consume(SystemClock.elapsedRealtime()) == true) handleHome()
+    }
+
+    @Suppress("DEPRECATION") // We only receive the system broadcast. Never send it.
+    private val homeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != Intent.ACTION_CLOSE_SYSTEM_DIALOGS || !canLaunch()) return
+            if (homeKey?.arm(intent.getStringExtra("reason"), SystemClock.elapsedRealtime()) != true) return
+            main.removeCallbacks(homeFallback)
+            main.postDelayed(homeFallback, 320)
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         prefs = Prefs(this)
         instance = WeakReference(this)
+        observeHomeKeyIfNeeded()
         Diagnostics.log("主页接管服务已启动")
         returnAfterUpdateIfNeeded()
         launchAfterBootIfNeeded()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun observeHomeKeyIfNeeded() {
+        if (homeKey != null) return
+        try {
+            val pkg = HomeWindowMatcher.AMAZON_LAUNCHER
+            val inputs = Intent("com.amazon.tv.action.NAVIGATE_TO_INPUTS").setPackage(pkg)
+                .resolveActivity(packageManager) ?: return
+            val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                .setPackage(pkg).resolveActivity(packageManager)
+            if (inputs != home) return
+            ContextCompat.registerReceiver(
+                this, homeReceiver, IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            homeKey = HomeKeyGate()
+            Diagnostics.log("输入源与主页共用窗口，按 Home 键时接管")
+        } catch (_: RuntimeException) {
+            Diagnostics.log("无法确认系统 Home 信号，继续使用窗口识别")
+        }
     }
 
     /** The stock home window may have appeared while the installer was replacing us. */
@@ -70,9 +111,15 @@ class HomeRedirectService : AccessibilityService() {
         if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString()
         val cls = event.className?.toString()
-        val isHome = HomeWindowMatcher.isAmazonHome(pkg, cls)
+        val isHome = HomeWindowMatcher.isAmazonHome(pkg, cls) &&
+            homeKey?.consume(SystemClock.elapsedRealtime()) != false
         Diagnostics.log("${if (isHome) "→ 接管" else "忽略"}  $pkg / $cls")
-        if (!isHome || !canLaunch()) return
+        if (isHome) handleHome()
+    }
+
+    private fun handleHome() {
+        main.removeCallbacks(homeFallback)
+        if (!canLaunch()) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastLaunchAt < DEBOUNCE_MS) return
         lastLaunchAt = now
@@ -202,6 +249,10 @@ class HomeRedirectService : AccessibilityService() {
     }
 
     private fun release() {
+        if (homeKey != null) {
+            homeKey = null
+            unregisterReceiver(homeReceiver)
+        }
         hideCover()
         main.removeCallbacksAndMessages(null)
         if (instance?.get() === this) instance = null
