@@ -68,6 +68,7 @@ import io.github.explorew.firetvhome.data.Prefs
 import io.github.explorew.firetvhome.emby.EmbyClientApp
 import io.github.explorew.firetvhome.emby.EmbyLauncher
 import io.github.explorew.firetvhome.redirect.RedirectControl
+import io.github.explorew.firetvhome.redirect.HomeRedirectService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -78,6 +79,9 @@ data class SettingsUi(
     val serviceRunning: Boolean,
     val canSelfEnable: Boolean,
     val redirectOn: Boolean,
+    val directSupported: Boolean,
+    val directOn: Boolean,
+    val directActive: Boolean,
     val clients: List<EmbyClientApp>,
     val chosenClient: String?,
     val crash: String?,
@@ -103,6 +107,7 @@ interface SettingsActions {
     /** Tries to switch the Home redirect on; the outcome shows up as a toast and in [SettingsUi]. */
     fun enableRedirect()
     fun toggleRedirect()
+    fun toggleDirectHome()
     fun openAmazonHome()
     fun setBackdrops(on: Boolean)
     fun checkUpdate()
@@ -146,6 +151,9 @@ fun SettingsRoute(
             serviceRunning = RedirectControl.isServiceRunning,
             canSelfEnable = RedirectControl.canSelfEnable(context),
             redirectOn = prefs.redirectEnabled,
+            directSupported = HomeRedirectService.supportsDirectHome,
+            directOn = prefs.directHome,
+            directActive = HomeRedirectService.directActive,
             clients = clients,
             chosenClient = prefs.embyClientPackage,
             crash = Diagnostics.lastCrash(context),
@@ -198,6 +206,13 @@ fun SettingsRoute(
 
             override fun toggleRedirect() {
                 prefs.redirectEnabled = !prefs.redirectEnabled
+                HomeRedirectService.onSettingsChanged()
+                tick++
+            }
+
+            override fun toggleDirectHome() {
+                prefs.directHome = !prefs.directHome
+                HomeRedirectService.onSettingsChanged()
                 tick++
             }
 
@@ -378,6 +393,22 @@ fun SettingsScreen(
                     description = "关掉后，Home 键回到亚马逊主页",
                     onClick = actions::toggleRedirect,
                 )
+            }
+            if (ui.directSupported) {
+                item {
+                    SettingRow(
+                        title = "直接响应 Home 键",
+                        toggle = ui.directOn,
+                        description = when {
+                            !ui.directOn -> "开启后接收全局按键，只处理 Home，不记录按键。长按改为打开系统设置"
+                            !ui.redirectOn || !ui.serviceRunning -> "开启主页接管服务和「接管 Home 键」后生效"
+                            !ui.directActive -> "当前使用窗口接管。暂停结束后自动恢复，也可关闭再开启"
+                            else -> "短按直接回首页，长按尝试打开快捷设置。Input 仍由电视处理"
+                        },
+                        onClick = actions::toggleDirectHome,
+                        previewKey = "setting:directHome",
+                    )
+                }
             }
             item {
                 SettingRow(

@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">FireTV Home</string>
     <string name="redirect_service_label">FireTV Home 主页接管</string>
-    <string name="redirect_service_description">亚马逊主页出现时，自动切换回 FireTV Home。只监听亚马逊启动器的窗口切换，不读取屏幕内容。</string>
+    <string name="redirect_service_description">识别亚马逊主页窗口并切回 FireTV Home。开启「直接响应 Home 键」后会接收系统按键事件，仅处理 Home，其他按键放行。不记录按键，不读取屏幕内容。</string>
 </resources>

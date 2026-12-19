@@ -1,6 +1,7 @@
 package io.github.explorew.firetvhome.redirect
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.AlarmManager
 import android.app.KeyguardManager
 import android.app.PendingIntent
@@ -15,7 +16,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
+import android.view.KeyEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import androidx.core.content.ContextCompat
@@ -26,15 +30,9 @@ import io.github.explorew.firetvhome.data.Prefs
 import java.lang.ref.WeakReference
 
 /**
- * Fire OS will not let a third-party app become the Home app, so this service watches for
- * Amazon's home screen coming to the front and immediately brings FireTV Home back on top.
- * Accessibility events are restricted to window-state changes in Amazon's launcher.
- * On TVs where Inputs shares its activity, a system Home signal disambiguates the two.
- * No screen content, key filtering or polling is needed.
- *
- * On a shared window, cover the transition while the Home signal is in flight.
- * Without that signal, uncover Inputs automatically. Other devices keep the
- * direct launch path. The cover cannot take focus or consume remote input.
+ * Direct Home is opt-in. Never process or retain any other key. Window matching and
+ * the system Home signal still work on firmware that never delivers the key.
+ * No polling or screen content. The fallback cover cannot consume remote input.
  */
 class HomeRedirectService : AccessibilityService() {
     private lateinit var prefs: Prefs
@@ -42,6 +40,16 @@ class HomeRedirectService : AccessibilityService() {
     private var lastLaunchAt = 0L
     private var cover: View? = null
     private val removeCover = Runnable { hideCover() }
+    private val longPressMs = ViewConfiguration.getLongPressTimeout().toLong()
+    private val press = DirectHomePress(longPressMs)
+    private var filtering = false
+    private var directFailed = false
+    private val resumeFilter = Runnable { refreshFilter() }
+    private val longPress = Runnable {
+        if (press.timeout(SystemClock.uptimeMillis(), canIntercept()) == DirectHomePress.Action.LONG) {
+            openQuickSettings()
+        }
+    }
     private var homeKey: HomeKeyGate? = null
     private val homeFallback = Runnable {
         homeKey?.onTimeout(SystemClock.elapsedRealtime())?.let(::applyHomeAction)
@@ -61,9 +69,81 @@ class HomeRedirectService : AccessibilityService() {
         prefs = Prefs(this)
         instance = WeakReference(this)
         observeHomeKeyIfNeeded()
+        refreshFilter()
         Diagnostics.log("主页接管服务已启动")
         returnAfterUpdateIfNeeded()
         launchAfterBootIfNeeded()
+    }
+
+    private fun refreshFilter() {
+        main.removeCallbacks(resumeFilter)
+        val pause = prefs.redirectPausedUntil - System.currentTimeMillis()
+        val wanted = supportsDirectHome && prefs.directHome && prefs.redirectEnabled && !directFailed
+        if (wanted && pause > 0) main.postDelayed(resumeFilter, pause)
+        val enable = wanted && pause <= 0
+        if (enable == filtering) return
+        main.removeCallbacks(longPress)
+        press.reset()
+        filtering = false
+        try {
+            val info = serviceInfo ?: return
+            val flag = AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+            info.flags = if (enable) info.flags or flag else info.flags and flag.inv()
+            serviceInfo = info
+            filtering = enable
+        } catch (_: RuntimeException) {
+            Diagnostics.log("按键服务不可用，使用窗口接管")
+        }
+    }
+
+    private fun canIntercept(): Boolean =
+        filtering && prefs.directHome && canLaunch() &&
+            getSystemService(PowerManager::class.java)?.isInteractive == true &&
+            getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
+
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_HOME || !filtering) return false
+        val action = when (event.action) {
+            KeyEvent.ACTION_DOWN -> press.down(event.downTime, event.repeatCount != 0, canIntercept())
+            KeyEvent.ACTION_UP -> press.up(event.downTime, event.eventTime, event.isCanceled, canIntercept())
+            else -> return false
+        }
+        if (action == DirectHomePress.Action.PASS) return false
+        if (event.action == KeyEvent.ACTION_UP) main.removeCallbacks(longPress)
+        when (action) {
+            DirectHomePress.Action.ARM -> {
+                main.removeCallbacks(longPress)
+                main.postAtTime(longPress, event.downTime + longPressMs)
+            }
+            DirectHomePress.Action.SHORT -> returnDirectly()
+            DirectHomePress.Action.LONG -> openQuickSettings()
+            else -> Unit
+        }
+        return true
+    }
+
+    private fun returnDirectly() {
+        main.removeCallbacks(homeFallback)
+        homeKey?.reset()
+        hideCover()
+        val activity = resumed?.get()
+        if (activity != null && activity.hasWindowFocus() && !activity.isFinishing) {
+            activity.returnToHome()
+            return
+        }
+        lastLaunchAt = SystemClock.elapsedRealtime()
+        bringBack("直接返回", direct = true)
+    }
+
+    private fun openQuickSettings() {
+        // The framework never saw the down event. Forwarding just the up cannot restore
+        // its long-press gesture, so use the public action instead.
+        if (runCatching { performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS) }.getOrDefault(false)) return
+        try {
+            startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: RuntimeException) {
+            Diagnostics.log("无法打开系统设置")
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -122,7 +202,8 @@ class HomeRedirectService : AccessibilityService() {
     private fun applyHomeAction(action: HomeKeyGate.Action) {
         when (action) {
             HomeKeyGate.Action.NONE -> Unit
-            HomeKeyGate.Action.COVER_WINDOW -> showCover(HomeKeyGate.INPUT_COVER_MS)
+            // With the direct path, an unconfirmed shared window is usually Inputs.
+            HomeKeyGate.Action.COVER_WINDOW -> if (!filtering) showCover(HomeKeyGate.INPUT_COVER_MS)
             HomeKeyGate.Action.WAIT_FOR_WINDOW -> {
                 showCover(HomeKeyGate.INPUT_COVER_MS)
                 main.removeCallbacks(homeFallback)
@@ -173,19 +254,26 @@ class HomeRedirectService : AccessibilityService() {
         main.postDelayed({ if (lastHomeShownAt == 0L && canLaunch()) bringBack("开机") }, 1_500)
     }
 
-    private fun bringBack(reason: String) {
+    private fun bringBack(reason: String, direct: Boolean = false) {
         val intent = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
             .putExtra(MainActivity.EXTRA_FROM_HOME_BUTTON, true)
         if (Build.VERSION.SDK_INT >= 29) {
             val launchedAt = SystemClock.elapsedRealtime()
+            if (direct) intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
             start(intent, reason)
             main.postDelayed({
-                if (lastHomeShownAt >= launchedAt || !canLaunch()) return@postDelayed
+                if (lastHomeShownAt >= launchedAt || lastLaunchAt > launchedAt || !canLaunch()) return@postDelayed
+                if (direct) {
+                    // A background launch can be silently refused. Never swallow subsequent
+                    // Home presses if this TV needs the system transition to bring us back.
+                    directFailed = true
+                    refreshFilter()
+                }
                 Diagnostics.log("直接切回没有成功，改用遮罩再试")
                 // Retry once the cover has been drawn: from then on the app counts as visible.
                 if (showCover()) main.postDelayed({
-                    if (lastHomeShownAt < launchedAt && canLaunch()) {
+                    if (lastHomeShownAt < launchedAt && lastLaunchAt <= launchedAt && canLaunch()) {
                         start(intent, "$reason·重试")
                     } else {
                         hideCover()
@@ -269,6 +357,8 @@ class HomeRedirectService : AccessibilityService() {
     }
 
     private fun release() {
+        filtering = false
+        press.reset()
         if (homeKey != null) {
             homeKey = null
             unregisterReceiver(homeReceiver)
@@ -287,6 +377,7 @@ class HomeRedirectService : AccessibilityService() {
         private const val COVER_COLOR = 0xFF000000.toInt()
 
         @Volatile private var instance: WeakReference<HomeRedirectService>? = null
+        private var resumed: WeakReference<MainActivity>? = null
         @Volatile private var lastHomeShownAt = 0L
         private val updateReturn = UpdateReturn()
 
@@ -297,9 +388,27 @@ class HomeRedirectService : AccessibilityService() {
         }
 
         val isConnected: Boolean get() = instance?.get() != null
+        val supportsDirectHome: Boolean get() = Build.VERSION.SDK_INT >= 29
+        val directActive: Boolean get() = instance?.get()?.filtering == true
 
-        /** Called when FireTV Home is on screen: lift the cover once our first frame is up. */
-        fun onHomeShown() {
+        /** Main-thread setting changes take effect without restarting the service. */
+        fun onSettingsChanged() {
+            val service = instance?.get() ?: return
+            service.directFailed = false
+            service.refreshFilter()
+            if (!service.canLaunch()) {
+                service.main.removeCallbacks(service.homeFallback)
+                service.homeKey?.reset()
+                service.hideCover()
+            }
+        }
+
+        fun onHomeHidden(activity: MainActivity) {
+            if (resumed?.get() === activity) resumed = null
+        }
+
+        fun onHomeShown(activity: MainActivity) {
+            resumed = WeakReference(activity)
             lastHomeShownAt = SystemClock.elapsedRealtime()
             val service = instance?.get() ?: return
             if (service.cover == null) return

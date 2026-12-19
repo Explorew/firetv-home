@@ -1,6 +1,8 @@
 package io.github.explorew.firetvhome.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -9,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,64 +31,73 @@ fun AppRoot(vm: HomeViewModel, homeSignal: Int) {
     val context = LocalContext.current
     val actions = remember(vm) { ViewModelHomeActions(vm, context) }
     val searchVm: SearchViewModel = viewModel()
-    var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+    AppPages(homeSignal) { current, navigate ->
+        when (current) {
+            Screen.HOME -> HomeScreen(
+                state = state,
+                actions = actions,
+                onOpenSettings = { navigate(Screen.SETTINGS) },
+                onOpenSearch = { navigate(Screen.SEARCH) },
+                onPhoneLogin = { navigate(Screen.PHONE_LOGIN) },
+                onManualLogin = { navigate(Screen.MANUAL_LOGIN) },
+            )
+            Screen.SEARCH -> SearchRoute(
+                vm = searchVm,
+                home = actions,
+                onBack = { navigate(Screen.HOME) },
+            )
+            Screen.SETTINGS -> SettingsRoute(
+                state = state,
+                vm = vm,
+                onBack = { navigate(Screen.HOME) },
+                onPhoneLogin = { navigate(Screen.PHONE_LOGIN) },
+                onManualLogin = { navigate(Screen.MANUAL_LOGIN) },
+                onOpenPush = { navigate(Screen.PUSH_SETUP) },
+                onOpenTmdb = { navigate(Screen.TMDB) },
+            )
+            Screen.PUSH_SETUP -> PushSetupRoute(
+                state = state,
+                vm = vm,
+                onBack = { navigate(Screen.SETTINGS) },
+            )
+            Screen.TMDB -> TmdbRoute(onBack = { navigate(Screen.SETTINGS) })
+            Screen.PHONE_LOGIN -> PhoneLoginScreen(
+                loginCount = state.loginCount,
+                onSubmit = vm::loginBlocking,
+                onDone = { navigate(Screen.HOME) },
+                onBack = { navigate(if (state.loggedIn) Screen.SETTINGS else Screen.HOME) },
+            )
+            Screen.MANUAL_LOGIN -> ManualLoginScreen(
+                onSubmit = { server, user, password -> vm.login(server, user, password) },
+                onDone = { navigate(Screen.HOME) },
+                onBack = { navigate(if (state.loggedIn) Screen.SETTINGS else Screen.HOME) },
+            )
+        }
+    }
+}
 
-    // Pressing Home (or launching the app again) always lands on the home screen.
-    LaunchedEffect(homeSignal) { if (homeSignal > 0) screen = Screen.HOME }
+@Composable
+internal fun AppPages(homeSignal: Int, content: @Composable (Screen, (Screen) -> Unit) -> Unit) {
+    // Reset navigation on Home in the same composition, before drawing a stale page.
+    var screen by rememberSaveable(homeSignal) { mutableStateOf(Screen.HOME) }
 
     // No background here: every screen paints its own, so this would be one more full-screen
     // fill per frame for nothing.
     Box(Modifier.fillMaxSize()) {
         AnimatedContent(
-            targetState = screen,
-            // Fade-through: the old screen is gone before the new one appears.
+            targetState = screen to homeSignal,
+            contentKey = { it.first },
             transitionSpec = {
-                fadeIn(tween(Motion.PAGE_IN_MS, delayMillis = Motion.PAGE_OUT_MS)) togetherWith
-                    fadeOut(tween(Motion.PAGE_OUT_MS))
+                if (initialState.second != targetState.second) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    fadeIn(tween(Motion.PAGE_IN_MS, delayMillis = Motion.PAGE_OUT_MS)) togetherWith
+                        fadeOut(tween(Motion.PAGE_OUT_MS))
+                }
             },
             label = "screen",
-        ) { current ->
-            when (current) {
-                Screen.HOME -> HomeScreen(
-                    state = state,
-                    actions = actions,
-                    onOpenSettings = { screen = Screen.SETTINGS },
-                    onOpenSearch = { screen = Screen.SEARCH },
-                    onPhoneLogin = { screen = Screen.PHONE_LOGIN },
-                    onManualLogin = { screen = Screen.MANUAL_LOGIN },
-                )
-                Screen.SEARCH -> SearchRoute(
-                    vm = searchVm,
-                    home = actions,
-                    onBack = { screen = Screen.HOME },
-                )
-                Screen.SETTINGS -> SettingsRoute(
-                    state = state,
-                    vm = vm,
-                    onBack = { screen = Screen.HOME },
-                    onPhoneLogin = { screen = Screen.PHONE_LOGIN },
-                    onManualLogin = { screen = Screen.MANUAL_LOGIN },
-                    onOpenPush = { screen = Screen.PUSH_SETUP },
-                    onOpenTmdb = { screen = Screen.TMDB },
-                )
-                Screen.PUSH_SETUP -> PushSetupRoute(
-                    state = state,
-                    vm = vm,
-                    onBack = { screen = Screen.SETTINGS },
-                )
-                Screen.TMDB -> TmdbRoute(onBack = { screen = Screen.SETTINGS })
-                Screen.PHONE_LOGIN -> PhoneLoginScreen(
-                    loginCount = state.loginCount,
-                    onSubmit = vm::loginBlocking,
-                    onDone = { screen = Screen.HOME },
-                    onBack = { screen = if (state.loggedIn) Screen.SETTINGS else Screen.HOME },
-                )
-                Screen.MANUAL_LOGIN -> ManualLoginScreen(
-                    onSubmit = { server, user, password -> vm.login(server, user, password) },
-                    onDone = { screen = Screen.HOME },
-                    onBack = { screen = if (state.loggedIn) Screen.SETTINGS else Screen.HOME },
-                )
-            }
+        ) { (current, _) ->
+            content(current) { screen = it }
         }
     }
 }

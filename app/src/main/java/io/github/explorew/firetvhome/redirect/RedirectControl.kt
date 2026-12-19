@@ -224,6 +224,7 @@ object RedirectControl {
     /** Escape hatch: pauses the redirect for a few minutes and shows Amazon's home. */
     fun openAmazonHomeTemporarily(context: Context): Boolean {
         Prefs(context).redirectPausedUntil = System.currentTimeMillis() + PAUSE_MS
+        HomeRedirectService.onSettingsChanged()
         val intent = Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_HOME)
             .setPackage(HomeWindowMatcher.AMAZON_LAUNCHER)

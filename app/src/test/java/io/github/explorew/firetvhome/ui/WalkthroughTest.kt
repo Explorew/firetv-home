@@ -168,6 +168,17 @@ class WalkthroughTest {
     }
 
     @Test
+    fun settings43DirectHome() = snap("43_direct_home", focus = "setting:directHome", scroll = 9) {
+        SettingsScreen(library, settingsUi, NoSettings, {}, {}, {})
+    }
+
+    @Test
+    fun settings44DirectHomeOn() = snap("44_direct_home_on", focus = "setting:directHome", scroll = 9) {
+        val direct = settingsUi.copy(directOn = true, directActive = true)
+        SettingsScreen(library, direct, NoSettings, {}, {}, {})
+    }
+
+    @Test
     fun login11Phone() = snap("11_phone_login") {
         PhoneLoginScreen(0, { _, _, _ -> null }, {}, {}, previewUrl = "http://192.168.1.23:8765/?t=k7m2qx9p4hw3")
     }
@@ -377,6 +388,7 @@ class WalkthroughTest {
         override fun cycleClient() = Unit
         override fun enableRedirect() = Unit
         override fun toggleRedirect() = Unit
+        override fun toggleDirectHome() = Unit
         override fun openAmazonHome() = Unit
         override fun setBackdrops(on: Boolean) = Unit
         override fun checkUpdate() = Unit
@@ -531,6 +543,9 @@ class WalkthroughTest {
             serviceRunning = true,
             canSelfEnable = true,
             redirectOn = true,
+            directSupported = true,
+            directOn = false,
+            directActive = false,
             clients = listOf(EmbyClientApp("tv.emby.embyatv", "Emby")),
             chosenClient = null,
             crash = null,

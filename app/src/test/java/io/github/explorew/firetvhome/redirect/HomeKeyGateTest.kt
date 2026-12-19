@@ -10,6 +10,14 @@ import org.junit.Test
 class HomeKeyGateTest {
     private val gate = HomeKeyGate()
 
+    @Test fun directReturnClearsPendingFallbackForTheNextInput() {
+        assertEquals(WAIT_FOR_WINDOW, gate.onSignal("homekey", 10))
+        gate.reset()
+        assertEquals(NONE, gate.onTimeout(100))
+        assertEquals(COVER_WINDOW, gate.onWindow(110))
+        assertEquals(NONE, gate.onTimeout(200))
+    }
+
     @Test fun inputAloneNeverRedirectsOrExtendsTheCover() {
         assertEquals(COVER_WINDOW, gate.onWindow(10))
         assertEquals(NONE, gate.onWindow(90))

@@ -48,6 +48,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("redirect_enabled", true)
         set(value) = sp.edit().putBoolean("redirect_enabled", value).apply()
 
+    /** Request global key delivery only after an explicit choice on this device. */
+    var directHome: Boolean
+        get() = sp.getBoolean("direct_home", false)
+        set(value) = sp.edit().putBoolean("direct_home", value).apply()
+
     /** Wall-clock millis until which the Home redirect is paused. */
     var redirectPausedUntil: Long
         get() = sp.getLong("redirect_paused_until", 0L)

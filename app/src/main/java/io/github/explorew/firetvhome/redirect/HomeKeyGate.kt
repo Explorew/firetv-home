@@ -12,6 +12,12 @@ internal class HomeKeyGate {
     private var signalAt: Long? = null
     private var returnedAt: Long? = null
 
+    fun reset() {
+        windowAt = null
+        signalAt = null
+        returnedAt = null
+    }
+
     fun onSignal(reason: String?, now: Long): Action {
         if (reason != "homekey") return Action.NONE
         if (windowAt.recent(now, INPUT_COVER_MS)) return takeHome(now)

@@ -60,14 +60,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        returnToHome()
+    }
+
+    internal fun returnToHome() {
         homeSignal.intValue++
     }
 
     override fun onResume() {
         super.onResume()
         vm.onResume()
-        HomeRedirectService.onHomeShown()
+        HomeRedirectService.onHomeShown(this)
         lifecycleScope.launch { RedirectControl.rearm(applicationContext, "回到主页") }
+    }
+
+    override fun onPause() {
+        HomeRedirectService.onHomeHidden(this)
+        super.onPause()
     }
 
     override fun onDestroy() {
