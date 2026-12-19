@@ -2,13 +2,16 @@ package io.github.explorew.firetvhome.redirect
 
 import android.accessibilityservice.AccessibilityService
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.View
 import android.view.WindowManager
@@ -44,7 +47,23 @@ class HomeRedirectService : AccessibilityService() {
         prefs = Prefs(this)
         instance = WeakReference(this)
         Diagnostics.log("主页接管服务已启动")
+        returnAfterUpdateIfNeeded()
         launchAfterBootIfNeeded()
+    }
+
+    /** The stock home window may have appeared while the installer was replacing us. */
+    private fun returnAfterUpdateIfNeeded() {
+        val shouldReturn = updateReturn.consume(
+            now = System.currentTimeMillis(),
+            alreadyLaunched = lastHomeShownAt != 0L || lastLaunchAt != 0L,
+        ) {
+            canLaunch() && getSystemService(PowerManager::class.java)?.isInteractive == true &&
+                getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false &&
+                getSystemService(AudioManager::class.java)?.isMusicActive == false
+        }
+        if (!shouldReturn) return
+        lastLaunchAt = SystemClock.elapsedRealtime()
+        bringBack("更新后")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -198,6 +217,13 @@ class HomeRedirectService : AccessibilityService() {
 
         @Volatile private var instance: WeakReference<HomeRedirectService>? = null
         @Volatile private var lastHomeShownAt = 0L
+        private val updateReturn = UpdateReturn()
+
+        /** Called on the main thread only after an update interrupted our own foreground process. */
+        internal fun onForegroundUpdate(exitAt: Long) {
+            updateReturn.request(exitAt)
+            instance?.get()?.returnAfterUpdateIfNeeded()
+        }
 
         val isConnected: Boolean get() = instance?.get() != null
 
