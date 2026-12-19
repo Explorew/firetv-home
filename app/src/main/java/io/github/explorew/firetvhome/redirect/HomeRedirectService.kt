@@ -32,12 +32,9 @@ import java.lang.ref.WeakReference
  * On TVs where Inputs shares its activity, a system Home signal disambiguates the two.
  * No screen content, key filtering or polling is needed.
  *
- * Where the system lets a bound accessibility service bring its app to the front directly
- * (Fire OS 14 does), that is all it does: no extra drawing, no flash. If FireTV Home isn't
- * on screen shortly after, it falls back to laying a plain cover over Amazon's home (an
- * accessibility overlay, no extra permission) and trying again: on Android 10+ an app with
- * a visible window may always come to the front. The cover lifts as soon as FireTV Home is
- * showing, or after a short timeout.
+ * On a shared window, cover the transition while the Home signal is in flight.
+ * Without that signal, uncover Inputs automatically. Other devices keep the
+ * direct launch path. The cover cannot take focus or consume remote input.
  */
 class HomeRedirectService : AccessibilityService() {
     private lateinit var prefs: Prefs
@@ -47,17 +44,15 @@ class HomeRedirectService : AccessibilityService() {
     private val removeCover = Runnable { hideCover() }
     private var homeKey: HomeKeyGate? = null
     private val homeFallback = Runnable {
-        // Pressing Home from the Inputs tab can reuse the window without a new event.
-        if (homeKey?.consume(SystemClock.elapsedRealtime()) == true) handleHome()
+        homeKey?.onTimeout(SystemClock.elapsedRealtime())?.let(::applyHomeAction)
     }
 
     @Suppress("DEPRECATION") // We only receive the system broadcast. Never send it.
     private val homeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != Intent.ACTION_CLOSE_SYSTEM_DIALOGS || !canLaunch()) return
-            if (homeKey?.arm(intent.getStringExtra("reason"), SystemClock.elapsedRealtime()) != true) return
-            main.removeCallbacks(homeFallback)
-            main.postDelayed(homeFallback, 320)
+            homeKey?.onSignal(intent.getStringExtra("reason"), SystemClock.elapsedRealtime())
+                ?.let(::applyHomeAction)
         }
     }
 
@@ -81,8 +76,13 @@ class HomeRedirectService : AccessibilityService() {
             val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                 .setPackage(pkg).resolveActivity(packageManager)
             if (inputs != home) return
+            // Request earlier delivery where supported. The gate also handles
+            // late delivery, and the receiver never aborts the broadcast.
+            val filter = IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS).apply {
+                priority = IntentFilter.SYSTEM_HIGH_PRIORITY - 1
+            }
             ContextCompat.registerReceiver(
-                this, homeReceiver, IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS),
+                this, homeReceiver, filter,
                 ContextCompat.RECEIVER_NOT_EXPORTED,
             )
             homeKey = HomeKeyGate()
@@ -111,18 +111,38 @@ class HomeRedirectService : AccessibilityService() {
         if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString()
         val cls = event.className?.toString()
-        val isHome = HomeWindowMatcher.isAmazonHome(pkg, cls) &&
-            homeKey?.consume(SystemClock.elapsedRealtime()) != false
-        Diagnostics.log("${if (isHome) "→ 接管" else "忽略"}  $pkg / $cls")
-        if (isHome) handleHome()
+        if (!HomeWindowMatcher.isAmazonHome(pkg, cls) || !canLaunch()) {
+            Diagnostics.log("忽略  $pkg / $cls")
+            return
+        }
+        val gate = homeKey
+        if (gate == null) handleHome() else applyHomeAction(gate.onWindow(SystemClock.elapsedRealtime()))
+    }
+
+    private fun applyHomeAction(action: HomeKeyGate.Action) {
+        when (action) {
+            HomeKeyGate.Action.NONE -> Unit
+            HomeKeyGate.Action.COVER_WINDOW -> showCover(HomeKeyGate.INPUT_COVER_MS)
+            HomeKeyGate.Action.WAIT_FOR_WINDOW -> {
+                showCover(HomeKeyGate.INPUT_COVER_MS)
+                main.removeCallbacks(homeFallback)
+                main.postDelayed(homeFallback, HomeKeyGate.WINDOW_WAIT_MS)
+            }
+            HomeKeyGate.Action.RETURN_HOME -> handleHome()
+        }
     }
 
     private fun handleHome() {
         main.removeCallbacks(homeFallback)
-        if (!canLaunch()) return
+        if (!canLaunch()) {
+            hideCover()
+            return
+        }
         val now = SystemClock.elapsedRealtime()
-        if (now - lastLaunchAt < DEBOUNCE_MS) return
+        // Shared windows already consume exactly one signal per press.
+        if (homeKey == null && now - lastLaunchAt < DEBOUNCE_MS) return
         lastLaunchAt = now
+        if (homeKey != null) showCover()
         bringBack("Home 键")
     }
 
@@ -198,10 +218,10 @@ class HomeRedirectService : AccessibilityService() {
         }
     }
 
-    private fun showCover(): Boolean {
+    private fun showCover(timeoutMs: Long = COVER_TIMEOUT_MS): Boolean {
         if (cover != null) {
             main.removeCallbacks(removeCover)
-            main.postDelayed(removeCover, COVER_TIMEOUT_MS)
+            main.postDelayed(removeCover, timeoutMs)
             return true
         }
         val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return false
@@ -219,7 +239,7 @@ class HomeRedirectService : AccessibilityService() {
         return try {
             wm.addView(view, params)
             cover = view
-            main.postDelayed(removeCover, COVER_TIMEOUT_MS)
+            main.postDelayed(removeCover, timeoutMs)
             true
         } catch (e: RuntimeException) {
             Diagnostics.log("无法显示过渡遮罩：${e.message}")
@@ -264,7 +284,7 @@ class HomeRedirectService : AccessibilityService() {
         private const val COVER_TIMEOUT_MS = 2_500L
         private const val FALLBACK_AFTER_MS = 700L
         private const val BOOT_WINDOW_MS = 4 * 60 * 1000L
-        private const val COVER_COLOR = 0xFF0B0D12.toInt()
+        private const val COVER_COLOR = 0xFF000000.toInt()
 
         @Volatile private var instance: WeakReference<HomeRedirectService>? = null
         @Volatile private var lastHomeShownAt = 0L
@@ -283,7 +303,8 @@ class HomeRedirectService : AccessibilityService() {
             lastHomeShownAt = SystemClock.elapsedRealtime()
             val service = instance?.get() ?: return
             if (service.cover == null) return
-            service.main.postDelayed({ service.hideCover() }, 90)
+            service.main.removeCallbacks(service.removeCover)
+            service.main.postDelayed(service.removeCover, 60)
         }
     }
 }
