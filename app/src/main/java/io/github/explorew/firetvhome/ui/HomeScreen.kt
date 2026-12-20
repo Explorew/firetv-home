@@ -62,6 +62,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -190,7 +191,7 @@ fun HomeScreen(
     val rows = remember(state.rows) { homeRows(state.rows) }
     val fallback = fallbackSpotlight(state, rows)
     val previewFocus = LocalPreviewFocus.current
-    val spot = remember { SpotlightState(previewSpotlight(previewFocus, state, rows) ?: fallback, fallback) }
+    val spot = remember { SpotlightState(previewSpotlight(previewFocus, state, rows, actions) ?: fallback, fallback) }
     SideEffect { spot.fallback = fallback }
     if (live) {
         LaunchedEffect(spot) {
@@ -513,7 +514,7 @@ private fun HeroContent(spotlight: Spotlight) {
         }
         is Spotlight.App -> {
             HeroTitle(spotlight.app.label)
-            Facts(if (spotlight.pinned) listOf("应用", "已固定在最前面") else listOf("应用"))
+            if (spotlight.pinned) Facts(listOf("已固定在最前面"))
         }
         is Spotlight.Message -> {
             HeroTitle(spotlight.title)
@@ -609,6 +610,7 @@ internal fun CardRow(
     subtitle: String?,
     gap: Dp,
     modifier: Modifier = Modifier,
+    state: LazyListState = rememberLazyListState(),
     content: LazyListScope.() -> Unit,
 ) {
     // Compose 1.7's focusRestorer pins a lazy item and can release it twice when a
@@ -618,6 +620,7 @@ internal fun CardRow(
         RowHeader(title, subtitle, Modifier.padding(start = Edge, end = Edge, bottom = 2.dp))
         CompositionLocalProvider(LocalBringIntoViewSpec provides rememberEdgeScrollSpec(lead = Edge, trail = RowTrail)) {
             LazyRow(
+                state = state,
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(rowFocus)
@@ -626,8 +629,15 @@ internal fun CardRow(
                             rowFocus.saveFocusedChild()
                             FocusRequester.Default
                         }
-                        enter = {
-                            if (rowFocus.restoreFocusedChild()) FocusRequester.Cancel else FocusRequester.Default
+                        enter = { direction ->
+                            // Vertical D-pad moves follow visible geometry, even across rows
+                            // with different card widths or independent scroll positions.
+                            when {
+                                direction == FocusDirection.Up || direction == FocusDirection.Down ->
+                                    FocusRequester.Default
+                                rowFocus.restoreFocusedChild() -> FocusRequester.Cancel
+                                else -> FocusRequester.Default
+                            }
                         }
                     },
                 contentPadding = PaddingValues(horizontal = Edge, vertical = RowPadding),
@@ -1091,7 +1101,7 @@ private fun previewMenu(key: String?, state: HomeState, rows: List<HomeRow>): Me
     return null
 }
 
-private fun previewSpotlight(key: String?, state: HomeState, rows: List<HomeRow>): Spotlight? {
+private fun previewSpotlight(key: String?, state: HomeState, rows: List<HomeRow>, actions: HomeActions): Spotlight? {
     if (key == null) return null
     if (key.startsWith("item:")) {
         val id = key.removePrefix("item:")
@@ -1099,7 +1109,7 @@ private fun previewSpotlight(key: String?, state: HomeState, rows: List<HomeRow>
     }
     if (key.startsWith("app:")) {
         val pkg = key.removePrefix("app:")
-        return state.apps.firstOrNull { it.packageName == pkg }?.let { Spotlight.App(it, pinned = false) }
+        return state.apps.firstOrNull { it.packageName == pkg }?.let { Spotlight.App(it, actions.isPinned(pkg)) }
     }
     return null
 }

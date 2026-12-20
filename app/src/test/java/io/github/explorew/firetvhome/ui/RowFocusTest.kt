@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,10 +13,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import app.cash.paparazzi.Paparazzi
 import org.junit.Assert.assertEquals
@@ -28,6 +31,68 @@ class RowFocusTest {
     @Test fun rowRestoresTheSameCard() = returnToRow(removeSecond = false, expected = 2)
 
     @Test fun refreshedRowFallsBackWhenTheCardIsGone() = returnToRow(removeSecond = true, expected = 1)
+
+    @Test fun verticalArrowsIgnoreTheRowsPreviousColumn() =
+        moveAcrossRows(topWidth = 44, topColumn = 3, bottomCount = 4, down = 3, up = 2)
+
+    @Test fun wideCardsUseTheNearestCenterInsteadOfTheSameIndex() =
+        moveAcrossRows(topWidth = 88, topColumn = 1, bottomCount = 4, down = 2, up = 0)
+
+    @Test fun aShortRowStopsAtItsNearestEnd() =
+        moveAcrossRows(topWidth = 44, topColumn = 3, bottomCount = 2, down = 1, up = 0)
+
+    @Test fun scrolledRowsUseVisiblePositionsInsteadOfAbsoluteIndexes() =
+        moveAcrossRows(topWidth = 44, topColumn = 5, bottomCount = 20, down = 9, up = 4, topFirst = 3, bottomFirst = 7)
+
+    private fun moveAcrossRows(
+        topWidth: Int,
+        topColumn: Int,
+        bottomCount: Int,
+        down: Int,
+        up: Int,
+        topFirst: Int = 0,
+        bottomFirst: Int = 0,
+    ) {
+        val entry = FocusRequester()
+        val start = FocusRequester()
+        val order = mutableListOf<String>()
+        val view = ComposeView(paparazzi.context)
+        view.setContent {
+            val manager = LocalFocusManager.current
+            FireTvHomeTheme {
+                Column {
+                    CardRow("上行", null, 8.dp, state = rememberLazyListState(topFirst)) {
+                        items(if (topFirst > 0) 20 else topColumn + 1) { i ->
+                            Box(Modifier.size(topWidth.dp, 40.dp)
+                                .then(if (i == topColumn) Modifier.focusRequester(start) else Modifier)
+                                .onFocusChanged { if (it.isFocused) order.add("top$i") }
+                                .focusable())
+                        }
+                    }
+                    CardRow("下行", null, 8.dp, state = rememberLazyListState(bottomFirst)) {
+                        items(bottomCount) { i ->
+                            Box(Modifier.size(44.dp, 40.dp)
+                                .then(if (i == bottomFirst) Modifier.focusRequester(entry) else Modifier)
+                                .onFocusChanged { if (it.isFocused) order.add("bottom$i") }
+                                .focusable())
+                        }
+                    }
+                }
+            }
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                entry.requestFocus()
+                withFrameNanos { }
+                start.requestFocus()
+                for (direction in listOf(FocusDirection.Down, FocusDirection.Left, FocusDirection.Up)) {
+                    withFrameNanos { }
+                    manager.moveFocus(direction)
+                }
+            }
+        }
+        paparazzi.gif(view, end = 450, fps = 20)
+        assertEquals(listOf("bottom$bottomFirst", "top$topColumn", "bottom$down", "bottom${down - 1}", "top$up"), order)
+    }
 
     // Enter on the second card, move to another row and come back via the first
     // card. In Compose 1.7.6, focusRestorer releases a disposed item's handle

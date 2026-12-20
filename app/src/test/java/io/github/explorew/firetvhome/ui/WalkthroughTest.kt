@@ -79,6 +79,9 @@ class WalkthroughTest {
     fun home04Apps() = home("04_home_apps_row", library, focus = "app:media", scroll = 4)
 
     @Test
+    fun home45UnpinnedApp() = home("45_unpinned_app", library, focus = "app:music", scroll = 4)
+
+    @Test
     fun home05FirstRun() = home("05_first_run", HomeState(loggedIn = false, apps = apps, appsLoaded = true), focus = "action:phone")
 
     @Test
