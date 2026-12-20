@@ -111,6 +111,19 @@ internal data class TmdbSearchResult(
     @SerialName("results") val results: List<TmdbTitle> = emptyList(),
 )
 
+/** Series votes only. The identically named fields on a backdrop rate that image. */
+@Serializable
+data class SeriesVotes(
+    val id: Long,
+    @SerialName("vote_average") val average: Double,
+    @SerialName("vote_count") val count: Int,
+    val popularity: Double = 0.0,
+    val adult: Boolean = false,
+)
+
+@Serializable
+private data class DiscoveryPage(val results: List<SeriesVotes>)
+
 class TmdbException(val failure: Failure, message: String, val retryAfterMs: Long = 0) : Exception(message) {
     enum class Failure {
         /** 401: the key is wrong or was revoked. Stop asking. */
@@ -131,7 +144,7 @@ class TmdbException(val failure: Failure, message: String, val retryAfterMs: Lon
 }
 
 /**
- * Read-only client for TMDb's v3 API, used only to find landscape art. What it sends: TMDb,
+ * Read-only client for TMDb's v3 API, for art and recent series. What it sends: TMDb,
  * IMDb or TVDB ids, or a title and year. Never anything about the Emby server or account.
  * The key travels in a header when it's a read access token, else as TMDb's `api_key`
  * parameter; neither is ever written to a log or a message.
@@ -140,6 +153,22 @@ class TmdbClient(private val key: TmdbKey, private val http: OkHttpClient = Http
     /** Throws unless TMDb accepts the key. */
     suspend fun check() {
         get("/3/authentication", emptyMap())
+    }
+
+    suspend fun newSeries(from: String, until: String, page: Int, score: Double, votes: Int): List<SeriesVotes> =
+        decode<DiscoveryPage>(get("/3/discover/tv", mapOf(
+            "first_air_date.gte" to from, "first_air_date.lte" to until,
+            "vote_average.gte" to score.toString(), "vote_count.gte" to votes.toString(),
+            "include_adult" to "false", "sort_by" to "popularity.desc", "page" to page.toString(),
+        ))).results
+
+    suspend fun seriesVotes(id: Long): SeriesVotes? {
+        require(id > 0)
+        return try {
+            decode<SeriesVotes>(get("/3/tv/$id", emptyMap())).takeIf { it.id == id }
+        } catch (e: TmdbException) {
+            if (e.failure == TmdbException.Failure.NOT_FOUND) null else throw e
+        }
     }
 
     /** Ask for unlabelled backgrounds and localized covers in the same request. */

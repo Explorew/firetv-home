@@ -386,6 +386,11 @@ class WalkthroughTest {
     }
 
     @Test
+    fun tmdbDisabled() = snap("tmdb_disabled", focus = "tmdb:toggle") {
+        TmdbScreen(TmdbUi(hasKey = true), 0, { null }, {}, {}, {})
+    }
+
+    @Test
     fun tmdb45Rejected() = snap("45_tmdb_rejected", focus = "tmdb:new") {
         TmdbScreen(TmdbUi(hasKey = true, enabled = true, rejected = true, kept = 37), 0, { null }, {}, {}, {})
     }

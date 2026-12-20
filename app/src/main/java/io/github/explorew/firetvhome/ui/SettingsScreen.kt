@@ -446,7 +446,7 @@ fun SettingsScreen(
             }
             item {
                 SettingRow(
-                    title = "TMDb 横版图",
+                    title = "TMDb 横版图与评分",
                     value = ui.tmdb.label,
                     status = when {
                         ui.tmdb.rejected -> Palette.Warning
@@ -454,9 +454,9 @@ fun SettingsScreen(
                         else -> null
                     },
                     description = if (ui.tmdb.hasKey) {
-                        "横版大图先从 TMDb 取，取不到再用 Emby 的。按确认键查看或关闭"
+                        "优先用 TMDb 横版图，按整剧口碑筛选近期剧集。按确认键查看或关闭"
                     } else {
-                        "横版大图先从 TMDb 取，取不到再用 Emby 的。要用你自己的免费 TMDb 密钥，按确认键设置"
+                        "用 TMDb 横版图和整剧评分，需要自己的免费密钥。按确认键设置"
                     },
                     onClick = onOpenTmdb,
                     previewKey = "setting:tmdb",

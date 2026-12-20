@@ -187,10 +187,10 @@ private fun KeyView(onSubmit: (String) -> String?, onBack: () -> Unit, previewUr
             }
         }
         Column(Modifier.weight(1f)) {
-            PageTitle("TMDb 横版图")
+            PageTitle("TMDb 横版图与评分")
             Spacer(Modifier.height(10.dp))
             Text(
-                "横版大图先从 TMDb 取，取不到再用 Emby 的。需要你自己的 TMDb 密钥，免费。",
+                "用自己的免费 TMDb 密钥获取横版大图，并按整剧口碑筛选近期剧集。",
                 style = TvType.Body,
                 color = Palette.Subtle,
             )
@@ -240,7 +240,7 @@ private fun StatusView(ui: TmdbUi, onToggle: () -> Unit, onNewKey: () -> Unit, o
     LaunchedEffect(Unit) { if (!preview) runCatching { firstFocus.requestFocus() } }
 
     Box(Modifier.fillMaxSize()) {
-        PageTitle("TMDb 横版图", Modifier.padding(start = 56.dp, top = 60.dp))
+        PageTitle("TMDb 横版图与评分", Modifier.padding(start = 56.dp, top = 60.dp))
         Column(
             Modifier
                 .padding(start = 56.dp, top = 150.dp)
@@ -275,9 +275,9 @@ private fun StatusView(ui: TmdbUi, onToggle: () -> Unit, onNewKey: () -> Unit, o
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             SettingRow(
-                title = "使用 TMDb 的图",
+                title = "使用 TMDb 横版图与评分",
                 toggle = ui.enabled,
-                description = if (ui.enabled) "关掉后只用 Emby 的图，存着的 TMDb 图也会清掉" else "打开后，横版大图先从 TMDb 取",
+                description = if (ui.enabled) "关闭后清除 TMDb 图源记录，改用 Emby 图片和评分" else "开启后优先取横版图，按整剧口碑筛选近期剧集",
                 onClick = onToggle,
                 previewKey = "tmdb:toggle",
                 modifier = Modifier.focusRequester(firstFocus),
@@ -303,7 +303,7 @@ private fun StatusView(ui: TmdbUi, onToggle: () -> Unit, onNewKey: () -> Unit, o
             )
             Spacer(Modifier.height(28.dp))
             Text(
-                "横版图来自 TMDB，按片子的 TMDb 编号或片名和年份查找，不会发出 Emby 的地址或账号。\n" +
+                "TMDb 按编号或片名和年份提供图片与评分。Emby 账号和播放记录留在电视上。\n" +
                     "This product uses the TMDB API but is not endorsed or certified by TMDB.",
                 style = TvType.Note,
                 color = Palette.Faint,

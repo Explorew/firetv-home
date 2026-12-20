@@ -128,6 +128,15 @@ class EmbyClient(
         return items("/emby/Users/$userId/Items", listFields + params)
     }
 
+    /** One bounded join for the whole discovery list, including shows with no Emby rating. */
+    suspend fun seriesByTmdb(ids: List<Long>): List<EmbyItem> {
+        require(ids.size in 1..40 && ids.all { it > 0 })
+        return items("/emby/Users/$userId/Items", listFields + mapOf(
+            "Recursive" to "true", "IncludeItemTypes" to "Series",
+            "AnyProviderIdEquals" to ids.joinToString(",") { "tmdb.$it" }, "Limit" to "60",
+        ))
+    }
+
     suspend fun seasonOpening(seriesId: String, season: Int): List<EmbyItem> = items(
         "/emby/Shows/${Uri.encode(seriesId)}/Episodes",
         listFields + mapOf(

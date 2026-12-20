@@ -44,14 +44,14 @@ class TmdbSetupServer(
             </form>
             <p class="hint">在 <a href="https://www.themoviedb.org/settings/api" style="color:#9aa0aa">themoviedb.org → 设置 → API</a>
             里可以看到。没有的话，先免费注册，再申请一个“开发者”密钥。<br>
-            密钥只发给你的电视，电视加密保存，不会再显示出来。这个页面只在电视的“TMDb 横版图”界面打开时可用。</p>
+            电视会加密保存密钥，用它向 TMDb 查询横版图和整剧口碑。请保持电视的“TMDb 横版图与评分”界面打开。</p>
             """.trimIndent(),
         )
     }
 
     internal fun donePage() = LanServer.page(
         "已保存",
-        "<p class=\"ok\">✓ 电视开始用 TMDb 的图了。</p><p class=\"sub\">回到电视主页，横版图会陆续换上。可以关掉这个页面了。</p>",
+        "<p class=\"ok\">✓ 已开启 TMDb 横版图与评分。</p><p class=\"sub\">回到电视主页后会陆续更新。可以关掉这个页面了。</p>",
     )
 
     companion object {

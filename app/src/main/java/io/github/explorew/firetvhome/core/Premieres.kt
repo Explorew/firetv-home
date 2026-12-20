@@ -19,11 +19,12 @@ object Premieres {
     private const val SIZE = 8
     private val isoDate = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
-    data class Selection(val items: List<EmbyItem>, val candidates: Int, val checked: Int)
+    data class Selection(val items: List<EmbyItem>, val candidates: Int, val checked: Int, val stats: String)
     private data class Season(val id: String, val number: Int, val aired: Long)
-    private data class Candidate(val season: Season, val show: EmbyItem)
+    private data class Candidate(val season: Season, val show: EmbyItem, val score: Double = 0.0)
 
-    fun due(row: MediaRow?, now: Long) = row?.matchedAt?.let { now - it !in 0 until DAY } ?: true
+    fun due(row: MediaRow?, now: Long, useTmdb: Boolean = false) =
+        row?.matchedAt?.let { row.tmdbRanked != useTmdb || now - it !in 0 until DAY } ?: true
 
     private fun untouched(item: EmbyItem): Boolean {
         val data = item.userData ?: return false
@@ -37,6 +38,7 @@ object Premieres {
         recent: suspend (type: String, from: String, until: String) -> List<EmbyItem>,
         parents: suspend (List<String>) -> List<EmbyItem>,
         opening: suspend (String, Int) -> List<EmbyItem>,
+        tmdb: TmdbPremieres? = null,
     ): Selection {
         val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
@@ -57,31 +59,46 @@ object Premieres {
             val number = item.episodeNumber?.takeIf { it > 0 } ?: return@mapNotNull null
             Season(id, number, aired(item) ?: return@mapNotNull null)
         }
-        val series = recent("Series", from, until).filter { it.type == "Series" && it.id.isNotBlank() }
-        check(page.isEmpty() || page.any { it.type == "Season" && it.seriesId != null && aired(it) != null } || series.isNotEmpty())
+        val library = recent("Series", from, until).filter { it.type == "Series" && it.id.isNotBlank() }
+        check(page.isEmpty() || page.any { it.type == "Season" && it.seriesId != null && aired(it) != null } || library.isNotEmpty())
+        val discoveries = tmdb?.newShows(fmt.format(Date(now - 89 * DAY)), until).orEmpty()
+        val series = (library + discoveries.filter { it.id.isNotBlank() }).distinctBy { it.id }
         val ids = seasons.map { it.id }.distinct() - series.map { it.id }.toSet()
-        val info = if (ids.isEmpty()) emptyList() else parents(ids)
+        val previous = tmdb?.previous.orEmpty() - hidden
+        val wanted = (ids + previous).distinct() - series.map { it.id }.toSet()
+        val info = if (wanted.isEmpty()) emptyList() else parents(wanted)
         // An incomplete parent response must not replace yesterday's results.
         check(info.filter { it.type == "Series" }.map { it.id }.containsAll(ids))
         val byId = (series + info).filter { it.type == "Series" }.associateBy { it.id }
         val firstSeasons = series.mapNotNull {
             Season(it.id, 1, aired(it) ?: return@mapNotNull null)
         }
-        val ranked = (seasons + firstSeasons)
+        val candidates = (seasons + firstSeasons)
             .sortedWith(compareByDescending<Season> { it.aired }.thenByDescending { it.number })
             .distinctBy { it.id }
             .mapNotNull { season ->
                 val show = byId[season.id] ?: return@mapNotNull null
-                if (show.id in hidden || show.name.isBlank() || (show.rating ?: 0.0) !in MIN_SCORE..10.0) null
+                if (show.id in hidden || show.name.isBlank()) null
                 else Candidate(season, show)
             }
-            .sortedWith(compareByDescending<Candidate> { it.show.rating }.thenByDescending { it.season.aired })
-        val (recentPicks, older) = ranked.partition { today - it.season.aired < 90 }
-        fun mix(group: List<Candidate>): List<Candidate> {
+        fun mix(group: List<Candidate>, limit: Int = MAX_CHECKS): List<Candidate> {
             val (new, returning) = group.partition { it.season.number == 1 }
-            return Recommender.interleave(listOf(new, returning), MAX_CHECKS, emptySet(), { it.season.id })
+            return Recommender.interleave(listOf(new, returning), limit, emptySet(), { it.season.id })
         }
 
+        if (tmdb != null) {
+            // Emby scores only prioritise the limited lookup budget. They never stand
+            // in for missing TMDb votes or get combined with TMDb's count.
+            val ordered = candidates.sortedWith(compareByDescending<Candidate> { today - it.season.aired < 90 }
+                .thenByDescending { it.show.rating }.thenByDescending { it.season.aired })
+            tmdb.fill(previous.mapNotNull(byId::get) + mix(ordered, ordered.size).map { it.show })
+        }
+        val ranked = candidates.mapNotNull { candidate ->
+            val score = if (tmdb != null) tmdb.score(candidate.show)
+                else candidate.show.rating?.takeIf { it in MIN_SCORE..10.0 }
+            score?.let { candidate.copy(score = it) }
+        }.sortedWith(compareByDescending<Candidate> { it.score }.thenByDescending { it.season.aired })
+        val (recentPicks, older) = ranked.partition { today - it.season.aired < 90 }
         val picks = mutableListOf<EmbyItem>()
         val seen = mutableSetOf<String>()
         var checks = 0
@@ -108,7 +125,7 @@ object Premieres {
                 overview = first.overview?.takeUnless { it.isBlank() } ?: show.overview,
             )
         }
-        return Selection(picks, ranked.size, checks)
+        return Selection(picks, ranked.size, checks, tmdb?.summary(byId, picks) ?: "source=emby")
     }
 
     fun hidden(rows: List<MediaRow>, dismissed: List<String>): Set<String> = buildSet {

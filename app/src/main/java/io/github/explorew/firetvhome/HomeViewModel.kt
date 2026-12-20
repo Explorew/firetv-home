@@ -7,6 +7,9 @@ import androidx.compose.runtime.Immutable
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import io.github.explorew.firetvhome.art.TmdbClient
+import io.github.explorew.firetvhome.art.TmdbConfig
+import io.github.explorew.firetvhome.core.TmdbPremieres
 import io.github.explorew.firetvhome.ui.CardSizes
 import kotlin.math.roundToInt
 import kotlinx.coroutines.ensureActive
@@ -63,6 +66,7 @@ data class MediaRow(
     val items: List<EmbyItem>,
     val subtitle: String? = null,
     val matchedAt: Long? = null,
+    val tmdbRanked: Boolean = false,
 )
 
 @Immutable
@@ -88,6 +92,7 @@ data class HomeState(
 
 class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
+    private val tmdbConfig = TmdbConfig(app)
     val emby = EmbyClient(prefs)
     val push = PushRepository(app, emby)
 
@@ -282,7 +287,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private fun schedulePremieres() {
         if (!resumed || !onHome || !prefs.isLoggedIn || _state.value.loadingRows || !rowsReady ||
             premieresJob?.isActive == true || SystemClock.elapsedRealtime() < nextPremieresAttempt ||
-            !Premieres.due(prepared, System.currentTimeMillis())) return
+            !Premieres.due(prepared, System.currentTimeMillis(), tmdbConfig.enabled)) return
         val session = prefs.embyToken
         premieresJob = viewModelScope.launch {
             delay(2500)
@@ -291,18 +296,33 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             val start = SystemClock.elapsedRealtime()
             nextPremieresAttempt = start + 60_000L
             val hidden = Premieres.hidden(_state.value.rows, prefs.dismissedIds)
+            val useTmdb = tmdbConfig.enabled
+            val previous = prepared?.takeUnless { it.tmdbRanked }?.items?.mapNotNull { it.seriesId }?.toSet().orEmpty()
             val result = attempt {
                 kotlinx.coroutines.withTimeoutOrNull(45_000L) {
                     withContext(Dispatchers.IO) {
                         suspend fun ready() {
                             awaitIdle()
-                            check(session == prefs.embyToken)
+                            check(session == prefs.embyToken && useTmdb == tmdbConfig.enabled)
                         }
+                        val ranking = if (useTmdb) {
+                            val client = TmdbClient(checkNotNull(tmdbConfig.key()))
+                            TmdbPremieres(
+                                discover = { from, until, page ->
+                                    ready()
+                                    client.newSeries(from, until, page, Premieres.MIN_SCORE, TmdbPremieres.MIN_VOTES)
+                                },
+                                library = { ids -> ready(); emby.seriesByTmdb(ids) },
+                                details = { id -> delay(100); ready(); client.seriesVotes(id) },
+                                previous = previous,
+                            )
+                        } else null
                         Premieres.select(
                             System.currentTimeMillis(), hidden,
                             recent = { type, from, until -> ready(); emby.recentPremieres(type, from, until) },
                             parents = { ids -> ready(); emby.itemsByIds(ids) },
                             opening = { id, season -> ready(); emby.seasonOpening(id, season) },
+                            tmdb = ranking,
                         )
                     }
                 } ?: error("timeout")
@@ -312,16 +332,17 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 android.util.Log.i("PremiereStats", "refreshFailed=1")
                 return@launch
             }
-            if (session != prefs.embyToken) return@launch
+            if (session != prefs.embyToken || useTmdb != tmdbConfig.enabled) return@launch
             val now = System.currentTimeMillis()
             val blocked = prefs.dismissedIds.toSet()
             val picks = result.items.filterNot { it.id in blocked || it.seriesId in blocked }
-            val row = MediaRow(RowKind.PREMIERES, Premieres.TITLE, picks, matchedAt = now)
+            val row = MediaRow(RowKind.PREMIERES, Premieres.TITLE, picks, matchedAt = now, tmdbRanked = useTmdb)
             prepare(row)
             val elapsed = SystemClock.elapsedRealtime() - start
             Diagnostics.log("近期剧集已准备 ${picks.size} 部，用时 ${elapsed}ms")
             android.util.Log.i("PremiereStats", "candidates=${result.candidates} checked=${result.checked} " +
-                "new=${picks.count { it.seasonNumber == 1 }} returning=${picks.count { (it.seasonNumber ?: 0) > 1 }} ms=$elapsed")
+                "new=${picks.count { it.seasonNumber == 1 }} returning=${picks.count { (it.seasonNumber ?: 0) > 1 }} " +
+                "ms=$elapsed tmdb=$useTmdb ${result.stats}")
             warmPosters(picks)
         }
     }
