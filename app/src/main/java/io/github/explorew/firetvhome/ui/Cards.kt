@@ -47,9 +47,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -63,7 +60,6 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
@@ -375,52 +371,8 @@ fun PosterCard(
         onFocused = onFocused,
     ) {
         Artwork(title, imageUrl, width, height)
-        if (watched || favorite) PosterMarks(watched, favorite)
+        PosterMarks(watched, favorite)
     }
-}
-
-/** One non-focusable overlay. Its paths scale with the poster in the same graphics layer. */
-@Composable
-private fun BoxScope.PosterMarks(watched: Boolean, favorite: Boolean) {
-    val label = when {
-        watched && favorite -> "已看，已收藏"
-        watched -> "已看"
-        else -> "已收藏"
-    }
-    Spacer(
-        Modifier.align(Alignment.TopEnd).padding(6.dp)
-            .size(22.dp, if (watched && favorite) 40.dp else 22.dp)
-            .semantics { contentDescription = label }
-            .drawWithCache {
-                val radius = CornerRadius(size.width / 2)
-                val surface = Brush.verticalGradient(listOf(Color(0xD21D2027), Color(0xCF080A10)))
-                val edge = Brush.verticalGradient(listOf(Color(0x52FFFFFF), Color(0x1FFFFFFF)))
-                val rim = Stroke(.6.dp.toPx())
-                val pen = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                // Coordinates in a 22-unit disc, anchored at either end of the capsule.
-                val unit = size.width / 22f
-                val check = if (watched) Path().apply {
-                    moveTo(5.9f * unit, 11.2f * unit)
-                    lineTo(9.3f * unit, 14.5f * unit)
-                    lineTo(16.2f * unit, 7.5f * unit)
-                } else null
-                val y = size.height - size.width
-                val heart = if (favorite) Path().apply {
-                    moveTo(11f * unit, y + 16.6f * unit)
-                    cubicTo(9.8f * unit, y + 15.7f * unit, 4.9f * unit, y + 12.3f * unit, 4.9f * unit, y + 8.9f * unit)
-                    cubicTo(4.9f * unit, y + 5.5f * unit, 9f * unit, y + 4.4f * unit, 11f * unit, y + 7.1f * unit)
-                    cubicTo(13f * unit, y + 4.4f * unit, 17.1f * unit, y + 5.5f * unit, 17.1f * unit, y + 8.9f * unit)
-                    cubicTo(17.1f * unit, y + 12.3f * unit, 12.2f * unit, y + 15.7f * unit, 11f * unit, y + 16.6f * unit)
-                    close()
-                } else null
-                onDrawBehind {
-                    drawRoundRect(surface, cornerRadius = radius)
-                    drawRoundRect(edge, cornerRadius = radius, style = rim)
-                    if (check != null) drawPath(check, Color.White, style = pen)
-                    if (heart != null) drawPath(heart, Palette.Favorite)
-                }
-            },
-    )
 }
 
 /**

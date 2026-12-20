@@ -515,6 +515,16 @@ class WalkthroughTest {
     }
 
     @Test
+    fun discoveryFavoriteFocus() = snap("68_discovery_favorite_focus", focus = "item:r4") {
+        // Show all four combinations in each row, including a focused, heart-only cover.
+        DiscoverySample(recommended.mapIndexed { index, item ->
+            item.withUserData { data ->
+                data.copy(played = index % 4 in 1..2, isFavorite = index % 4 >= 2)
+            }
+        })
+    }
+
+    @Test
     fun discoveryEnd() = snap("60_discovery_end", focus = "item:r9") {
         DiscoverySample(recommended.dropLast(1) + recommended.last().copy(
             name = "一个很长的电影标题与它的特别放映版本",
