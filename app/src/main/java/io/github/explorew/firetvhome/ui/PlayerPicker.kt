@@ -49,7 +49,7 @@ internal fun PlayerPicker(
             throw e
         } catch (e: Exception) {
             error = when {
-                e is ActivityNotFoundException -> if (position?.kodi == true) "请先安装 Kodi" else "请先安装 Just Player"
+                e is ActivityNotFoundException -> "请先安装${position?.player?.label ?: "播放器"}"
                 e is CheckFailure && e.why == "no-versions" -> "没有可直放的 MKV 或 MP4"
                 e is CheckFailure && e.why in setOf("version-changed","source-changed") -> "片源已变，请重新选版本"
                 loaded == null -> "无法读取版本，请重试"
@@ -93,19 +93,22 @@ internal fun PlayerMenu(
         title = title,
         facts = listOf(selected.label, "${selected.subCount} 条字幕"),
         actions = buildList {
-            if (resumeMs > 0 && (selected.duration <= 0 || resumeMs < selected.duration / 10_000)) {
-                val s = resumeMs / 1000
-                val stamp = String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
-                add(MenuAction("resume", "从 $stamp 继续", Icons.Outlined.PlayArrow,
-                    "Just Player · 读取 Emby 进度", stayOpen = true) { play(PlayRequest(false, resumeMs, chinese)) })
+            add(MenuAction("kodi", "Kodi · 从头播放", Icons.Outlined.PlayArrow, selected.detail,
+                stayOpen = true) { play(PlayRequest(VideoPlayer.KODI)) })
+            val resume = canResume(resumeMs, selected.duration)
+            val s = resumeMs / 1000
+            val stamp = String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+            for (player in listOf(VideoPlayer.VIMU, VideoPlayer.JUST)) {
+                if (resume) {
+                    add(MenuAction("${player.name}-resume", "${player.label} · 继续播放", Icons.Outlined.PlayArrow,
+                        "Emby 进度  $stamp", stayOpen = true) { play(PlayRequest(player, resumeMs, chinese)) })
+                }
+                add(MenuAction(player.name, "${player.label} · 从头播放", Icons.Outlined.PlayArrow,
+                    stayOpen = true) { play(PlayRequest(player, chinese = chinese)) })
             }
-            add(MenuAction("start", "Just Player · 从头播放", Icons.Outlined.PlayArrow, selected.detail,
-                stayOpen = true) { play(PlayRequest(false, chinese = chinese)) })
-            add(MenuAction("kodi", "Kodi · 从头播放", Icons.Outlined.PlayArrow, "在 Kodi 中选择内封字幕与音轨",
-                stayOpen = true) { play(PlayRequest(kodi = true)) })
             if (selected.chinese != null) {
                 add(MenuAction("subtitle", if (chinese) "外挂中文字幕 · 开" else "外挂中文字幕 · 关",
-                    Icons.AutoMirrored.Outlined.List, "仅用于 Just Player", stayOpen = true, run = toggleSub))
+                    Icons.AutoMirrored.Outlined.List, "用于 ViMu 和 Just Player", stayOpen = true, run = toggleSub))
             }
             add(MenuAction("versions", "更换版本", Icons.Outlined.Refresh, selected.sound,
                 stayOpen = true, run = change))

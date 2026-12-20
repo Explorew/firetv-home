@@ -274,7 +274,7 @@ class WalkthroughTest {
     }
 
     @Test
-    fun playerTargets() = snap("72_player_targets", focus = "menu:kodi", menu = "player") {
+    fun playerTargets() = snap("72_player_targets", focus = "menu:VIMU-resume", menu = "player") {
         HomeScreen(state = library, actions = FakeActions, onOpenSettings = {}, onOpenSearch = {},
             onPhoneLogin = {}, onManualLogin = {})
         val selected = io.github.explorew.firetvhome.emby.Version(kotlinx.serialization.json.Json.parseToJsonElement("""

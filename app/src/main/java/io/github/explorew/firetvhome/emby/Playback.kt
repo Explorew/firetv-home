@@ -75,13 +75,23 @@ internal fun validateRange(status: Int, span: String?, expect: Long, start: Long
 
 internal class Playable(val owner: String, val host: String, val id: String, val versions: List<Version>, val resumeMs: Int)
 
-/** Only Just Player has a verified handoff for timestamps and external subtitles. */
-internal class PlayRequest(val kodi: Boolean, val startMs: Int = 0, val chinese: Boolean = false) {
+internal enum class VideoPlayer(val label: String, val packageName: String) {
+    KODI("Kodi", "org.xbmc.kodi"),
+    VIMU("ViMu", "net.gtvbox.videoplayer"),
+    JUST("Just Player", "com.brouken.player"),
+}
+
+internal class PlayRequest(val player: VideoPlayer, val startMs: Int = 0, val chinese: Boolean = false) {
     init {
         require(startMs >= 0)
-        require(!kodi || (startMs == 0 && !chinese))
+        require(player != VideoPlayer.KODI || (startMs == 0 && !chinese))
     }
 }
+
+// A different cut may be shorter than the current Emby bookmark.
+internal fun canResume(startMs: Int, durationTicks: Long): Boolean =
+    startMs > 0 && (durationTicks <= 0 || startMs * 10_000L < durationTicks)
+
 private class Entry(val v: Version, val session: String)
 
 internal class Playback(

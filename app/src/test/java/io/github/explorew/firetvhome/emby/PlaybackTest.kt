@@ -12,13 +12,31 @@ import org.junit.Test
 
 class PlaybackTest {
     @Test fun kodiStartsFromZeroAndDoesNotRequestTheOtherPlayersSubtitles() {
-        val kodi = PlayRequest(kodi = true)
+        val kodi = PlayRequest(VideoPlayer.KODI)
         assertEquals(0, kodi.startMs)
         assertFalse(kodi.chinese)
-        assertThrows(IllegalArgumentException::class.java) { PlayRequest(true, 1000) }
-        assertThrows(IllegalArgumentException::class.java) { PlayRequest(true, chinese = true) }
-        assertThrows(IllegalArgumentException::class.java) { PlayRequest(false, -1) }
-        assertTrue(PlayRequest(false, 1000, true).chinese)
+        assertThrows(IllegalArgumentException::class.java) { PlayRequest(VideoPlayer.KODI, 1000) }
+        assertThrows(IllegalArgumentException::class.java) { PlayRequest(VideoPlayer.KODI, chinese = true) }
+        assertThrows(IllegalArgumentException::class.java) { PlayRequest(VideoPlayer.JUST, -1) }
+        assertTrue(PlayRequest(VideoPlayer.JUST, 1000, true).chinese)
+    }
+
+    @Test fun vimuAcceptsSubtitlesAndExplicitTimestamps() {
+        val request = PlayRequest(VideoPlayer.VIMU, 83000, true)
+        assertEquals("net.gtvbox.videoplayer", request.player.packageName)
+        assertEquals(83000, request.startMs)
+        assertTrue(request.chinese)
+        assertEquals(0, PlayRequest(VideoPlayer.VIMU).startMs)
+        assertThrows(IllegalArgumentException::class.java) { PlayRequest(VideoPlayer.VIMU, -1) }
+    }
+
+    @Test fun onlyOfferBookmarksBeforeTheEndOfTheSelectedCut() {
+        assertFalse(canResume(0, 0L))
+        assertFalse(canResume(80000, 800000000L))
+        assertFalse(canResume(81000, 800000000L))
+        assertTrue(canResume(79999, 800000000L))
+        assertTrue(canResume(4200000, 80000000000L))
+        assertTrue(canResume(10000, 0L))
     }
 
     private fun movie(id: String) = Version(Json.parseToJsonElement("""

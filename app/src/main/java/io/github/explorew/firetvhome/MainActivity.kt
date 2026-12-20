@@ -13,6 +13,7 @@ import io.github.explorew.firetvhome.emby.PlayerStream
 import io.github.explorew.firetvhome.emby.Playable
 import io.github.explorew.firetvhome.emby.PlayRequest
 import io.github.explorew.firetvhome.emby.Version
+import io.github.explorew.firetvhome.emby.VideoPlayer
 import io.github.explorew.firetvhome.core.BrowsePosition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -41,7 +42,13 @@ class MainActivity : ComponentActivity() {
     private var lastPlayer = "idle"
     private val external = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val ms = result.data?.getIntExtra("position", -1) ?: -1
-        lastPlayer = "returned=${result.resultCode == RESULT_OK} ms=$ms " + stream?.stats().orEmpty()
+        // ViMu uses 0 for an interruption, 1 for completion and 4 for failure.
+        // Keep only diagnostic numbers. Never persist the returned URL or update Emby.
+        val summary = if (result.data?.action == "net.gtvbox.videoplayer.result") {
+            val duration = result.data?.getIntExtra("duration", -1) ?: -1
+            "vimu=${result.resultCode} ms=$ms duration=$duration"
+        } else "returned=${result.resultCode == RESULT_OK} ms=$ms"
+        lastPlayer = "$summary " + stream?.stats().orEmpty()
         stopStream()
     }
 
@@ -65,22 +72,32 @@ class MainActivity : ComponentActivity() {
         try {
             val view = Intent(Intent.ACTION_VIEW)
                 .setDataAndType(android.net.Uri.parse(live.address), choice.mime)
-            if (request.kodi) {
-                // Kodi's splash activity does not return playback results. A result callback
-                // could tear down the stream before playback starts. Close on resume instead.
-                startActivity(view.setPackage("org.xbmc.kodi").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } else {
-                view.setClassName("com.brouken.player", "com.brouken.player.PlayerActivity")
-                    .putExtra("title", "原片播放")
-                    .putExtra("position", request.startMs)
-                    .putExtra("return_result", true)
-                live.sub?.let {
-                    val uris = arrayOf(android.net.Uri.parse(it))
-                    view.putExtra("subs", uris)
-                    view.putExtra("subs.enable", uris)
-                    view.putExtra("subs.name", arrayOf("中文 · SRT"))
+            val pkg = request.player.packageName
+            when (request.player) {
+                // Kodi's splash activity can return early. Close its relay on resume.
+                VideoPlayer.KODI -> startActivity(view.setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                VideoPlayer.VIMU -> {
+                    // https://vimu.tv/player-api/ — milliseconds and a single SRT URL.
+                    view.setPackage(pkg)
+                        .putExtra("forcename", "原片播放")
+                        .putExtra("startfrom", request.startMs)
+                        .putExtra("forceresume", false)
+                    live.sub?.let { view.putExtra("forcedsrt", it) }
+                    external.launch(view)
                 }
-                external.launch(view)
+                VideoPlayer.JUST -> {
+                    view.setClassName(pkg, "$pkg.PlayerActivity")
+                        .putExtra("title", "原片播放")
+                        .putExtra("position", request.startMs)
+                        .putExtra("return_result", true)
+                    live.sub?.let {
+                        val uris = arrayOf(android.net.Uri.parse(it))
+                        view.putExtra("subs", uris)
+                        view.putExtra("subs.enable", uris)
+                        view.putExtra("subs.name", arrayOf("中文 · SRT"))
+                    }
+                    external.launch(view)
+                }
             }
             lastPlayer = "launched"
             vm.openingDetails(position)
