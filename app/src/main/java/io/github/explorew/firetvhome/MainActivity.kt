@@ -28,8 +28,37 @@ class MainActivity : ComponentActivity() {
     /** Bumped whenever Home is pressed so the UI returns to the home screen. */
     private val homeSignal = mutableIntStateOf(0)
 
+    private val externalCheck = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        vm.emby.sourceCheck.returned(
+            result.resultCode == RESULT_OK, result.data?.getIntExtra("position", -1) ?: -1,
+        )
+    }
+
     // Explicit ADB diagnostics only. No titles, provider IDs, user data or routine log output.
     override fun dump(prefix: String, fd: FileDescriptor?, writer: PrintWriter, args: Array<String>?) {
+        if (args?.contains("--source-check") == true) {
+            val command = args.drop(args.indexOf("--source-check") + 1)
+            val state = vm.emby.sourceCheck.run(command) { address, mime, sub, start ->
+                check(hasWindowFocus() && lifecycle.currentState == Lifecycle.State.RESUMED)
+                val view = Intent(Intent.ACTION_VIEW)
+                    .setClassName("com.brouken.player", "com.brouken.player.PlayerActivity")
+                    .setDataAndType(android.net.Uri.parse(address), mime)
+                    .putExtra("title", "播放测试")
+                    .putExtra("position", start)
+                    .putExtra("return_result", true)
+                if (sub != null) {
+                    val uris = arrayOf(android.net.Uri.parse(sub))
+                    view.putExtra("subs", uris)
+                    view.putExtra("subs.enable", uris)
+                    view.putExtra("subs.name", arrayOf("测试字幕"))
+                }
+                externalCheck.launch(view)
+            }
+            writer.println(prefix + "source-test " + state)
+            return
+        }
         if (args?.contains("--detail-sources") == true) {
             writer.println(prefix + vm.discovery.detailSources())
             return
