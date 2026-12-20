@@ -61,32 +61,6 @@ class EmbyClient(
     private val userId: String get() = prefs.embyUserId ?: throw EmbyException("还没有登录 Emby")
     private val base: String get() = prefs.embyServer ?: throw EmbyException("还没有登录 Emby")
 
-    // Test build only. No automatic calls, redirects, retries or credentials in the URI.
-    internal val trial by lazy {
-        PlayerTrial({ prefs.embyUserId.orEmpty() }, { prefs.deviceId }) { path, params, body ->
-            val url = (base + "/emby/" + path).toHttpUrlOrNull()!!.newBuilder().apply {
-                params.forEach { (k, v) -> addQueryParameter(k, v) }
-            }.build()
-            val request = authed(Request.Builder().url(url))
-            if (body != null) request.post(body.toRequestBody("application/json".toMediaType()))
-            http.newBuilder().retryOnConnectionFailure(false).followRedirects(false)
-                .callTimeout(5, java.util.concurrent.TimeUnit.SECONDS).build()
-                .newCall(request.build()).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        val reason = classifyTrialResponse(
-                            response.peekBody(2048L).string(),
-                            response.header("X-Application-Error-Code").orEmpty(),
-                            response.header("X-Application-Error").orEmpty(),
-                            response.message,
-                        )
-                        val step = if (body == null) "read" else "command"
-                        throw TrialError("$step http=${response.code} reason=$reason")
-                    }
-                    response.body?.string().orEmpty()
-                }
-        }
-    }
-
     private fun authorization(userId: String): String =
         "Emby UserId=\"$userId\", Client=\"$CLIENT_NAME\", Device=\"$DEVICE_NAME\", " +
             "DeviceId=\"${prefs.deviceId}\", Version=\"${BuildConfig.VERSION_NAME}\""
