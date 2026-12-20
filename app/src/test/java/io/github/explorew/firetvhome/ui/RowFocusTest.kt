@@ -1,9 +1,14 @@
 package io.github.explorew.firetvhome.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
@@ -11,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -23,6 +29,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import app.cash.paparazzi.Paparazzi
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -47,6 +54,64 @@ class RowFocusTest {
 
     @Test fun scrolledRowsUseVisiblePositionsInsteadOfAbsoluteIndexes() =
         moveAcrossRows(topWidth = 44, topColumn = 5, bottomCount = 20, down = 9, up = 4, topFirst = 3, bottomFirst = 7)
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test fun reversingBeforeOrDuringScrollKeepsTheFocusedRowAligned() {
+        val start = FocusRequester()
+        val order = mutableListOf<Int>()
+        val aligned = mutableListOf<Int?>()
+        var inMotion = false
+        val view = ComposeView(paparazzi.context)
+        view.setContent {
+            val manager = LocalFocusManager.current
+            val state = rememberLazyListState(prefetchStrategy = remember { HomeRowPrefetch() })
+            val scope = rememberCoroutineScope()
+            val alignment = remember { HomeRowAlignment(state, scope) }
+            CompositionLocalProvider(LocalBringIntoViewSpec provides NoBringIntoView) {
+                LazyColumn(
+                    state = state,
+                    modifier = Modifier.requiredSize(280.dp, 152.dp),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 80.dp),
+                ) {
+                    items(4) { row ->
+                        CardRow("行$row", null, 8.dp, modifier = Modifier.onFocusChanged {
+                            if (it.hasFocus) alignment.align(row)
+                        }) {
+                            item {
+                                Box(Modifier.size(if (row == 0) 88.dp else 44.dp, 56.dp)
+                                    .then(if (row == 0) Modifier.focusRequester(start) else Modifier)
+                                    .onFocusChanged { if (it.isFocused) order.add(row) }
+                                    .focusable())
+                            }
+                        }
+                    }
+                }
+            }
+            LaunchedEffect(Unit) {
+                suspend fun checkAlignment() {
+                    repeat(8) { withFrameNanos { } }
+                    aligned.add(state.layoutInfo.visibleItemsInfo.firstOrNull { it.offset == 0 }?.index)
+                }
+                withFrameNanos { }
+                start.requestFocus()
+                withFrameNanos { }
+                manager.moveFocus(FocusDirection.Down)
+                manager.moveFocus(FocusDirection.Up)
+                checkAlignment()
+                manager.moveFocus(FocusDirection.Down)
+                repeat(3) { withFrameNanos { } }
+                inMotion = state.isScrollInProgress && state.firstVisibleItemScrollOffset > 0
+                manager.moveFocus(FocusDirection.Up)
+                checkAlignment()
+                manager.moveFocus(FocusDirection.Down)
+                checkAlignment()
+            }
+        }
+        paparazzi.gif(view, end = 1700, fps = 20)
+        assertTrue("second reversal must interrupt a real scroll", inMotion)
+        assertEquals(listOf(0, 1, 0, 1, 0, 1), order)
+        assertEquals(listOf(0, 0, 1), aligned)
+    }
 
     private fun moveAcrossRows(
         topWidth: Int,

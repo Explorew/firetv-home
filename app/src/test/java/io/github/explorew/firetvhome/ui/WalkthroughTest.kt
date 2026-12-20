@@ -86,6 +86,11 @@ class WalkthroughTest {
     @Test
     fun home03Recommended() = home("03_home_recommended", library, focus = "item:r3", scroll = 2)
 
+    /** A short queue above the wide row must stay clipped when the second row aligns. */
+    @Test
+    fun home54ContinueAfterQueue() =
+        home("54_continue_after_queue", queued, focus = "item:e1", scroll = 1)
+
     @Test
     fun home48NoBackdrop() = home("48_episode_still", library, focus = "item:e3")
 

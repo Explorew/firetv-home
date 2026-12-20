@@ -7,7 +7,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -78,6 +78,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -105,7 +106,6 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
 
 /** What the hero (the big title over the backdrop) describes. */
 @Immutable
@@ -311,11 +311,15 @@ fun HomeScreen(
 
             // Rows never scroll themselves into view. A row that gains focus snaps its top to
             // the top of the list instead, so the row above is always fully out of sight.
-            val listState = rememberLazyListState(initialFirstVisibleItemIndex = LocalPreviewScroll.current)
+            val listState = rememberLazyListState(
+                initialFirstVisibleItemIndex = LocalPreviewScroll.current,
+                prefetchStrategy = remember { HomeRowPrefetch() },
+            )
             val listScope = rememberCoroutineScope()
+            val alignment = remember(listState, listScope) { HomeRowAlignment(listState, listScope) }
             val alignRow: (Int) -> Modifier = { index ->
                 Modifier.onFocusChanged { focusState ->
-                    if (focusState.hasFocus) listScope.launch { listState.snapToRow(index) }
+                    if (focusState.hasFocus) alignment.align(index)
                 }
             }
             CompositionLocalProvider(LocalBringIntoViewSpec provides NoBringIntoView) {
@@ -392,7 +396,7 @@ fun HomeScreen(
 
                     rows.forEachIndexed { position, row ->
                         val index = rowIndex++
-                        item(key = row.key) {
+                        item(key = row.key, contentType = if (row.wide) "wide" else "poster") {
                             MediaRowView(
                                 row = row,
                                 modifier = alignRow(index),
@@ -410,7 +414,7 @@ fun HomeScreen(
                     }
 
                     val appsIndex = rowIndex
-                    item(key = "apps") {
+                    item(key = "apps", contentType = "apps") {
                         AppsRow(
                             modifier = alignRow(appsIndex),
                             apps = state.apps,
@@ -642,8 +646,9 @@ internal fun CardRow(
                     .fillMaxWidth()
                     .focusRequester(rowFocus)
                     .focusProperties {
-                        exit = {
-                            rowFocus.saveFocusedChild()
+                        exit = { direction ->
+                            val vertical = direction == FocusDirection.Up || direction == FocusDirection.Down
+                            if (!vertical || rememberRowFocus) rowFocus.saveFocusedChild()
                             FocusRequester.Default
                         }
                         enter = { direction ->
@@ -665,6 +670,19 @@ internal fun CardRow(
     }
 }
 
+/** Use the row's saved starting index. Horizontal scrolling keeps Compose's usual policy. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun rememberCardListState(width: Dp, gap: Dp): LazyListState {
+    val available = LocalConfiguration.current.screenWidthDp.dp - Edge
+    // Compose skips missing indices. Keying the strategy on item count would reset
+    // horizontal scroll whenever a title is added to or removed from a short row.
+    val cards = firstScreenCards(available.value, (width + gap).value)
+    return rememberLazyListState(
+        prefetchStrategy = remember(cards) { LazyListPrefetchStrategy(nestedPrefetchItemCount = cards) },
+    )
+}
+
 @Composable
 private fun MediaRowView(
     row: HomeRow,
@@ -677,10 +695,13 @@ private fun MediaRowView(
     onClick: (EmbyItem) -> Unit,
     onMenu: (EmbyItem) -> Unit,
 ) {
+    val width = if (row.wide) CardSizes.WideWidth else CardSizes.PosterWidth
+    val gap = if (row.wide) CardSizes.WideGap else CardSizes.PosterGap
     CardRow(
         title = row.title,
         subtitle = row.subtitle,
-        gap = if (row.wide) CardSizes.WideGap else CardSizes.PosterGap,
+        gap = gap,
+        state = rememberCardListState(width, gap),
         modifier = modifier,
     ) {
         itemsIndexed(row.items, key = { _, item -> item.id }) { index, item ->
@@ -726,7 +747,13 @@ private fun AppsRow(
     onSystemSettings: () -> Unit,
     onSystemSettingsFocus: () -> Unit,
 ) {
-    CardRow(title = "应用", subtitle = null, gap = CardSizes.AppGap, modifier = modifier) {
+    CardRow(
+        title = "应用",
+        subtitle = null,
+        gap = CardSizes.AppGap,
+        modifier = modifier,
+        state = rememberCardListState(CardSizes.AppWidth, CardSizes.AppGap),
+    ) {
         if (!appsLoaded) {
             items(6) { PlaceholderCard(CardSizes.AppWidth, CardSizes.AppHeight) }
             return@CardRow
@@ -782,20 +809,9 @@ private fun StaticRow(title: String, gap: Dp, content: @Composable () -> Unit) {
     }
 }
 
-/** Scrolls the list so row [index] sits at its top, with the list's own easing. */
-private suspend fun LazyListState.snapToRow(index: Int) {
-    val item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-    if (item == null) {
-        animateScrollToItem(index)
-        return
-    }
-    val distance = item.offset.toFloat()
-    if (abs(distance) >= 1f) animateScrollBy(distance, Motion.enter<Float>(Motion.LIST_SCROLL_MS))
-}
-
 /** For the vertical list: rows are aligned explicitly when they gain focus. */
 @OptIn(ExperimentalFoundationApi::class)
-private val NoBringIntoView = object : BringIntoViewSpec {
+internal val NoBringIntoView = object : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
 }
 
