@@ -872,8 +872,17 @@ private fun Avatar(initial: String) {
 
 /** A round icon button: a quiet disc that turns white when focused. */
 @Composable
-private fun RoundButton(
+internal fun RoundButton(
     icon: ImageVector, description: String, onClick: () -> Unit, previewKey: String, modifier: Modifier = Modifier,
+) {
+    HeaderButton(onClick, previewKey, modifier.size(30.dp)) { tint ->
+        Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(16.dp))
+    }
+}
+
+@Composable
+internal fun HeaderButton(
+    onClick: () -> Unit, previewKey: String, modifier: Modifier, content: @Composable (Color) -> Unit,
 ) {
     val previewFocused = LocalPreviewFocus.current == previewKey
     var focused by remember { mutableStateOf(previewFocused) }
@@ -881,7 +890,6 @@ private fun RoundButton(
     val scope = rememberCoroutineScope()
     Box(
         modifier
-            .size(30.dp)
             .graphicsLayer {
                 scaleX = grow.value
                 scaleY = grow.value
@@ -897,7 +905,7 @@ private fun RoundButton(
             .dpadClickable(click = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = description, tint = if (focused) Color.Black else Color.White, modifier = Modifier.size(16.dp))
+        content(if (focused) Color.Black else Color.White)
     }
 }
 

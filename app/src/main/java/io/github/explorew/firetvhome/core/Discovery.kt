@@ -11,16 +11,9 @@ internal enum class DiscoveryBoard(val title: String, val genre: Int? = null) {
     ACTION("动作", 28), SCIENCE("科幻", 878), MYSTERY("悬疑", 9648), ANIMATION("动画", 16),
 }
 
-internal data class DiscoveryEntry(val item: EmbyItem, val rank: Int, val score: Double? = null)
-
-internal enum class DiscoveryFilter(val label: String) {
-    ALL("全部"), UNWATCHED("未看"), FAVORITES("收藏");
-
-    fun includes(entry: DiscoveryEntry): Boolean = when (this) {
-        ALL -> true
-        UNWATCHED -> entry.item.userData?.played == false
-        FAVORITES -> entry.item.isFavorite
-    }
+internal data class DiscoveryEntry(val item: EmbyItem, val rank: Int, val score: Double? = null) {
+    // An episode stands in for its season. Playing that one episode does not finish the season.
+    val showWatched: Boolean get() = !item.isEpisode && item.userData?.played == true
 }
 
 internal object Discovery {

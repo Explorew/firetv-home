@@ -17,11 +17,11 @@ import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.List as ListIcon
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.Snapshot
@@ -60,7 +60,6 @@ import io.github.explorew.firetvhome.RowKind
 import io.github.explorew.firetvhome.core.Discovery
 import io.github.explorew.firetvhome.core.DiscoveryBoard
 import io.github.explorew.firetvhome.core.DiscoveryEntry
-import io.github.explorew.firetvhome.core.DiscoveryFilter
 import io.github.explorew.firetvhome.data.Shelf
 import io.github.explorew.firetvhome.emby.EmbyItem
 import java.util.Locale
@@ -129,23 +128,23 @@ internal fun DiscoveryScreen(
     val preview = LocalPreviewFocus.current
     val context = LocalContext.current
     val posterPx = with(LocalDensity.current) { CardSizes.PosterHeight.roundToPx() }
-    var filter by rememberSaveable(board) { mutableStateOf(DiscoveryFilter.ALL) }
-    val entries = remember(shelf.entries, filter) { shelf.entries.filter(filter::includes) }
+    val entries = shelf.entries
     val heading = remember { FocusRequester() }
-    val tabs = remember { DiscoveryFilter.entries.map { FocusRequester() } }
+    val home = remember { FocusRequester() }
     val previewPicker = LocalPreviewMenu.current == "boards"
     val picker = remember { MutableTransitionState(previewPicker) }
+    var openedFromHeader by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<EmbyItem?>(null) }
-    val memory = remember(board, filter) { FocusMemory() }
-    val remembered = rememberSaveable(board, filter) { mutableIntStateOf(0) }
-    val first = remember(board, filter) {
+    val memory = remember(board) { FocusMemory() }
+    val remembered = rememberSaveable(board) { mutableIntStateOf(0) }
+    val first = remember(board) {
         entries.indexOfFirst { preview == "item:${it.item.id}" }.takeIf { it >= 0 }
             ?: Snapshot.withoutReadObservation { remembered.intValue }
     }
     // Stable requesters for all indices, including a partially filled final row.
-    val cards = remember(board, filter) { List(Discovery.LIMIT) { FocusRequester() } }
+    val cards = remember(board) { List(Discovery.LIMIT) { FocusRequester() } }
     val emptyButton = remember { FocusRequester() }
-    val current = remember(board, filter) { mutableStateOf(entries.getOrNull(first)) }
+    val current = remember(board) { mutableStateOf(entries.getOrNull(first)) }
     val settled = remember { mutableStateOf(current.value) }
     val openItem: (EmbyItem) -> Unit = remember(actions) {
         { item ->
@@ -168,7 +167,7 @@ internal fun DiscoveryScreen(
     SafeBackHandler(enabled = menu == null) {
         if (picker.targetState) {
             picker.targetState = false
-            focusGrid()
+            if (openedFromHeader) heading.requestFocus() else focusGrid()
         } else onBack()
     }
     if (live) {
@@ -186,7 +185,7 @@ internal fun DiscoveryScreen(
         LaunchedEffect(showBackdrops, TmdbArt.mode) {
             if (showBackdrops) snapshotFlow { settled.value?.item }.collect { it?.let(TmdbArt::focused) }
         }
-        LaunchedEffect(board, filter, entries.isEmpty(), shelf.loading && entries.isEmpty(), menu) {
+        LaunchedEffect(board, entries.isEmpty(), shelf.loading && entries.isEmpty(), menu) {
             if (menu == null && !picker.targetState) focusGrid()
         }
         LaunchedEffect(entries) {
@@ -213,18 +212,19 @@ internal fun DiscoveryScreen(
             Modifier.padding(start = 55.dp).width(325.dp).height(GridBottom + 3.dp),
             contentAlignment = Alignment.BottomStart,
         ) {
-            HeroTransition({ settled.value }) { entry -> if (entry != null) DiscoveryDetails(entry) }
+            HeroTransition({ if (picker.targetState || picker.currentState) null else settled.value }) { entry ->
+                if (entry != null) DiscoveryDetails(entry)
+            }
         }
         CompositionLocalProvider(LocalFocusMemory provides memory) {
-            key(board, filter) {
+            key(board) {
                 if (entries.isNotEmpty()) {
                     PosterGrid(
-                        entries, first, cards, tabs[filter.ordinal], posterPx, actions,
+                        entries, first, cards, heading, posterPx, actions,
                         onFocus = { index ->
                             remembered.intValue = index
                             current.value = entries[index]
                         },
-                        onChoose = { picker.targetState = true },
                         onOpen = openItem,
                         onMenu = { menu = it },
                     )
@@ -235,28 +235,21 @@ internal fun DiscoveryScreen(
                         } else {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 val message = when {
-                                    filter == DiscoveryFilter.FAVORITES -> "这份片单里还没有收藏"
-                                    filter == DiscoveryFilter.UNWATCHED -> "这份片单里没有未看的影片"
                                     board == DiscoveryBoard.SHOWS -> "暂时没有符合条件的新剧或新季"
                                     else -> "片库里暂时没有匹配的影片"
                                 }
                                 Text(shelf.error ?: message, style = TvType.Body, color = Palette.Subtle)
                                 Spacer(Modifier.height(16.dp))
                                 PillButton(
-                                    when {
-                                        shelf.error != null -> "重试"
-                                        filter != DiscoveryFilter.ALL -> "查看全部"
-                                        else -> "换个片单"
-                                    },
+                                    if (shelf.error != null) "重试" else "换个片单",
                                     onClick = {
-                                        when {
-                                            shelf.error != null -> onRetry()
-                                            filter != DiscoveryFilter.ALL -> filter = DiscoveryFilter.ALL
-                                            else -> picker.targetState = true
+                                        if (shelf.error != null) onRetry() else {
+                                            openedFromHeader = false
+                                            picker.targetState = true
                                         }
                                     },
                                     modifier = Modifier.focusRequester(emptyButton)
-                                        .focusProperties { up = tabs[filter.ordinal]; left = heading },
+                                        .focusProperties { up = heading; left = heading },
                                 )
                             }
                         }
@@ -269,10 +262,13 @@ internal fun DiscoveryScreen(
                 modifier = Modifier.padding(start = GridLeft, top = GridBottom + 15.dp))
         }
         DiscoveryHeader(
-            board, filter, entries.size, heading, tabs,
-            choose = { picker.targetState = true },
-            change = { if (filter == it) focusGrid() else filter = it },
-            down = { focusGrid() },
+            board, home, heading,
+            onHome = onBack,
+            choose = {
+                openedFromHeader = true
+                picker.targetState = true
+            },
+            returnToGrid = { focusGrid() },
         )
         AnimatedVisibility(
             visibleState = picker,
@@ -281,7 +277,7 @@ internal fun DiscoveryScreen(
             exit = fadeOut(Motion.exit(Motion.MENU_OUT_MS)) +
                 slideOutVertically(Motion.exit(Motion.MENU_OUT_MS)) { -it / 18 },
         ) {
-            BoardPicker(board) {
+            BoardPicker(board, entries.size) {
                 picker.targetState = false
                 if (it == board) focusGrid() else onBoard(it)
             }
@@ -302,11 +298,10 @@ private fun PosterGrid(
     entries: List<DiscoveryEntry>,
     initial: Int,
     cards: List<FocusRequester>,
-    upTab: FocusRequester,
+    heading: FocusRequester,
     posterPx: Int,
     actions: HomeActions,
     onFocus: (Int) -> Unit,
-    onChoose: () -> Unit,
     onOpen: (EmbyItem) -> Unit,
     onMenu: (EmbyItem) -> Unit,
 ) {
@@ -334,20 +329,17 @@ private fun PosterGrid(
                         PosterCard(
                             title = item.displayTitle, imageUrl = actions.posterUrl(item, posterPx),
                             onClick = { onOpen(item) }, onLongClick = show,
+                            watched = entries[index].showWatched,
+                            favorite = item.isFavorite,
                             previewKey = "item:${item.id}",
                             modifier = Modifier.focusRequester(cards[index])
                                 .focusProperties {
-                                    if (row == 0) up = upTab
+                                    if (index == from) left = heading
+                                    if (row == 0) up = heading
                                     if (row == rows - 1) down = FocusRequester.Cancel
                                     if (index == entries.lastIndex || index % Discovery.COLUMNS == Discovery.COLUMNS - 1) {
                                         right = FocusRequester.Cancel
                                     }
-                                }
-                                .onPreviewKeyEvent {
-                                    if (it.key == Key.DirectionLeft && index == from) {
-                                        if (it.type == KeyEventType.KeyDown && it.nativeKeyEvent.repeatCount == 0) onChoose()
-                                        true
-                                    } else false
                                 }
                                 .menuKey(show),
                             onFocused = {
@@ -378,11 +370,11 @@ private fun PosterGrid(
 @Composable
 private fun DiscoveryDetails(entry: DiscoveryEntry) {
     val item = entry.item
-    val label = if (item.isEpisode) {
-        item.seasonNumber?.let { "第 $it 季" } ?: "新剧与新季"
-    } else "第 ${entry.rank} 名"
     val name = item.displayTitle
-    val facts = mediaFacts(item)
+    val facts = buildList {
+        if (item.isEpisode) item.seasonNumber?.let { add("第 $it 季") }
+        addAll(mediaFacts(item))
+    }
     val score = entry.score?.let { String.format(Locale.ROOT, "%.1f 分", it) }
     val synopsis = item.overview?.trim()?.takeIf { it.isNotBlank() } ?: item.episodeLabel
     val size = when {
@@ -391,17 +383,16 @@ private fun DiscoveryDetails(entry: DiscoveryEntry) {
         name.length <= 12 -> 25
         else -> 23
     }
-    // Pin the two outside edges. Shorter synopses leave more space between groups.
+    // Keep the title in place over the metadata. The last line meets the poster baseline.
     Column(
-        Modifier.width(325.dp).height(if (synopsis == null) 122.dp else 195.dp),
+        Modifier.width(325.dp).height(if (synopsis == null) 94.dp else 167.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = TvType.TabLabel, color = Color.White.copy(alpha = .86f))
-            Spacer(Modifier.width(12.dp))
-            Spacer(Modifier.size(36.dp, 1.dp).background(Palette.Faint))
-        }
-        Box(Modifier.height(60.dp), contentAlignment = Alignment.CenterStart) {
+        val onlyTitle = synopsis == null && facts.isEmpty() && score == null
+        Box(
+            Modifier.height(if (onlyTitle) 94.dp else 60.dp),
+            contentAlignment = if (onlyTitle) Alignment.BottomStart else Alignment.CenterStart,
+        ) {
             Text(
                 name,
                 style = TvType.HeroTitle.copy(
@@ -431,67 +422,57 @@ private fun DiscoveryDetails(entry: DiscoveryEntry) {
 @Composable
 private fun DiscoveryHeader(
     board: DiscoveryBoard,
-    filter: DiscoveryFilter,
-    count: Int,
+    home: FocusRequester,
     heading: FocusRequester,
-    tabs: List<FocusRequester>,
+    onHome: () -> Unit,
     choose: () -> Unit,
-    change: (DiscoveryFilter) -> Unit,
-    down: () -> Unit,
+    returnToGrid: () -> Unit,
 ) {
-    val preview = LocalPreviewFocus.current
     val goDown = Modifier.onPreviewKeyEvent {
         if (it.key == Key.DirectionDown && it.type == KeyEventType.KeyDown) {
-            down()
+            returnToGrid()
             true
         } else false
     }
     Row(
-        Modifier.fillMaxWidth().padding(start = 54.dp, end = 56.dp, top = 25.dp).height(45.dp),
+        Modifier.fillMaxWidth().padding(start = 55.dp, end = 56.dp, top = 25.dp).height(45.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        var focused by remember { mutableStateOf(false) }
-        Row(
-            Modifier.width(GridLeft - 54.dp - 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                Modifier.focusRequester(heading)
-                    .onFocusChanged { focused = it.isFocused || preview == "board" }
-                    .then(goDown).dpadClickable(click = choose),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier.size(28.dp).background(if (focused) Color.White else Palette.Fill, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Compass, "选择片单", tint = if (focused) Color.Black else Color.White, modifier = Modifier.size(18.dp))
+        RoundButton(
+            Icons.Outlined.Home, "回到首页", onHome, "board:home",
+            Modifier.focusRequester(home)
+                .onFocusChanged { if (it.isFocused) Log.d("Discovery", "home button focused") }
+                .focusProperties {
+                    right = heading
+                    left = FocusRequester.Cancel
+                }.then(goDown),
+        )
+        Spacer(Modifier.width(10.dp))
+        HeaderButton(
+            choose, "board",
+            Modifier.focusRequester(heading)
+                .onFocusChanged { if (it.isFocused) Log.d("Discovery", "board button focused") }
+                .focusProperties {
+                    left = home
+                    right = FocusRequester.Cancel
                 }
-                Spacer(Modifier.width(12.dp))
-                Text(board.title, style = TvType.RowTitle.copy(fontSize = 19.sp), color = Color.White)
-                Icon(Icons.Outlined.KeyboardArrowDown, null, tint = if (focused) Color.White else Palette.Subtle)
-            }
-            if (count > 0) Text(
-                if (filter == DiscoveryFilter.ALL) "已收录 $count 部" else "$count 部",
-                style = TvType.Note, color = Palette.Subtle, modifier = Modifier.padding(start = 8.dp),
-            )
-        }
-        DiscoveryFilter.entries.forEachIndexed { i, tab ->
-            var active by remember { mutableStateOf(preview == "filter:$i") }
-            Box(
-                Modifier.focusRequester(tabs[i]).size(52.dp, 34.dp)
-                    .background(if (active) Color.White else Color.Transparent, CircleShape)
-                    .onFocusChanged { active = it.isFocused || preview == "filter:$i" }
-                    .then(goDown).dpadClickable(click = { change(tab) }),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    tab.label, style = TvType.TabLabel.copy(fontSize = 15.sp),
-                    color = if (active) Color.Black else if (tab == filter) Color.White else Palette.Subtle,
-                )
-                if (filter == tab && !active) {
-                    Spacer(Modifier.align(Alignment.BottomCenter).size(18.dp, 2.dp).background(Color.White, CircleShape))
+                .onPreviewKeyEvent {
+                    // Holding Left across the grid must stop here. Home needs a fresh press.
+                    if (it.type != KeyEventType.KeyDown) false else when (it.key) {
+                        Key.DirectionLeft -> it.nativeKeyEvent.repeatCount > 0
+                        Key.DirectionRight -> {
+                            if (it.nativeKeyEvent.repeatCount == 0) returnToGrid()
+                            true
+                        }
+                        else -> false
+                    }
                 }
+                .then(goDown).height(30.dp),
+        ) { ink ->
+            Row(Modifier.padding(start = 10.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Outlined.ListIcon, "切换片单", tint = ink, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(board.title, style = TvType.TabLabel, color = ink)
             }
         }
         Spacer(Modifier.weight(1f))
@@ -500,7 +481,7 @@ private fun DiscoveryHeader(
 }
 
 @Composable
-private fun BoardPicker(board: DiscoveryBoard, select: (DiscoveryBoard) -> Unit) {
+private fun BoardPicker(board: DiscoveryBoard, count: Int, select: (DiscoveryBoard) -> Unit) {
     val request = remember { FocusRequester() }
     val preview = LocalPreviewMenu.current != null
     LaunchedEffect(Unit) {
@@ -511,16 +492,20 @@ private fun BoardPicker(board: DiscoveryBoard, select: (DiscoveryBoard) -> Unit)
     }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .44f))) {
         Column(
-            Modifier.padding(start = 47.dp, top = 75.dp).width(212.dp)
+            Modifier.padding(start = 95.dp, top = 75.dp).width(198.dp)
                 .background(Palette.Panel, RoundedCornerShape(14.dp))
                 .focusGroup().padding(8.dp),
         ) {
             DiscoveryBoard.entries.forEach { option ->
+                if (option == DiscoveryBoard.DRAMA) {
+                    Spacer(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+                        .height(1.dp).background(Palette.Fill))
+                }
                 val selected = option == board
                 var focused by remember { mutableStateOf(preview && selected) }
                 val ink = if (focused) Color.Black else Color.White
                 Row(
-                    Modifier.fillMaxWidth().height(46.dp)
+                    Modifier.fillMaxWidth().height(43.dp)
                         .then(if (selected) Modifier.focusRequester(request) else Modifier)
                         .focusProperties {
                             left = FocusRequester.Cancel
@@ -535,7 +520,13 @@ private fun BoardPicker(board: DiscoveryBoard, select: (DiscoveryBoard) -> Unit)
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(option.title, style = TvType.SettingTitle, color = ink, modifier = Modifier.weight(1f))
-                    if (selected) Icon(Icons.Outlined.Check, null, tint = ink, modifier = Modifier.size(18.dp))
+                    if (selected) {
+                        if (count > 0) Text(
+                            "$count 部", style = TvType.Note, color = ink.copy(alpha = .65f),
+                            modifier = Modifier.padding(end = 10.dp),
+                        )
+                        Icon(Icons.Outlined.Check, "当前片单", tint = ink, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
         }

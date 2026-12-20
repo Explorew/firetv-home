@@ -71,14 +71,14 @@ class DiscoveryTest {
     }
 
     @Test
-    fun filterKeepsTheOriginalPositionsAndRequiresKnownUnwatchedStatus() {
+    fun onlyCompletedFilmsGetTheWatchedMark() {
         val entry = DiscoveryEntry(movie(1), 42)
-        assertFalse(DiscoveryFilter.UNWATCHED.includes(entry))
+        assertFalse(entry.showWatched)
+        assertFalse(entry.copy(item = movie(1).copy(userData = UserData(playedPercentage = 85.0))).showWatched)
         val watched = entry.copy(item = movie(1).copy(userData = UserData(played = true, isFavorite = true)))
-        val unwatched = entry.copy(item = movie(2).copy(userData = UserData()), rank = 67)
-        val items = listOf(watched, unwatched)
-        assertEquals(42, items.filter(DiscoveryFilter.FAVORITES::includes).single().rank)
-        assertEquals(67, items.filter(DiscoveryFilter.UNWATCHED::includes).single().rank)
+        assertTrue(watched.showWatched)
+        assertTrue(watched.item.isFavorite)
+        assertFalse(watched.copy(item = watched.item.copy(type = "Episode")).showWatched)
     }
 
     @Test

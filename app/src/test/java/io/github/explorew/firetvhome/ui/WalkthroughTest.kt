@@ -491,6 +491,30 @@ class WalkthroughTest {
     }
 
     @Test
+    fun discoveryHomeButton() = snap("64_discovery_home", focus = "board:home") {
+        DiscoverySample(recommended)
+    }
+
+    @Test
+    fun discoveryBoardButton() = snap("65_discovery_board", focus = "board") {
+        DiscoverySample(recommended)
+    }
+
+    @Test
+    fun discoveryMarks() = snap("66_discovery_marks", focus = "item:r3") {
+        DiscoverySample(recommended.map { item ->
+            if (item.id in setOf("r2", "r6")) item.withUserData { it.copy(played = true) } else item
+        })
+    }
+
+    @Test
+    fun discoveryFocusedMarks() = snap("67_discovery_focused_marks", focus = "item:r6") {
+        DiscoverySample(recommended.map { item ->
+            if (item.id in setOf("r1", "r4", "r6")) item.withUserData { it.copy(played = true) } else item
+        })
+    }
+
+    @Test
     fun discoveryEnd() = snap("60_discovery_end", focus = "item:r9") {
         DiscoverySample(recommended.dropLast(1) + recommended.last().copy(
             name = "一个很长的电影标题与它的特别放映版本",
