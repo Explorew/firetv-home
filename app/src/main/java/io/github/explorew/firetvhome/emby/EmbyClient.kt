@@ -119,6 +119,61 @@ class EmbyClient(
         return decode<List<EmbyItem>>(body)
     }
 
+    /** Test branch only. Fixed counters, no names, queries, identifiers or exception messages. */
+    internal suspend fun measureDiscovery() {
+        fun log(line: String) { android.util.Log.i("DiscoveryProbe", line) }
+        val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
+        val now = System.currentTimeMillis()
+        fun date(days: Int) = day.format(java.util.Date(now - days * 86400000L))
+        val start = android.os.SystemClock.elapsedRealtime()
+        suspend fun sample(label: String, path: String, options: Map<String, String>): List<org.json.JSONObject> {
+            val t = android.os.SystemClock.elapsedRealtime()
+            return try {
+                val raw = get(path, listFields + options)
+                val arr = org.json.JSONObject(raw).getJSONArray("Items")
+                val list = List(arr.length()) { arr.getJSONObject(it) }
+                fun count(test: (org.json.JSONObject) -> Boolean) = list.count(test)
+                val dates = list.map { it.optString("PremiereDate").take(10) }
+                log("$label ms=${android.os.SystemClock.elapsedRealtime()-t} chars=${raw.length} n=${list.size} " +
+                    "d90=${dates.count { it in date(90)..date(0) }} d365=${dates.count { it in date(365)..date(0) }} " +
+                    "seriesId=${count { it.optString("SeriesId").isNotBlank() }} number=${count { it.optInt("IndexNumber")>0 }} " +
+                    "returns=${count { it.optInt(if (it.optString("Type")=="Season") "IndexNumber" else "ParentIndexNumber")>1 }} " +
+                    "first=${count { it.optInt("IndexNumber")==1 }} rated=${count { it.optDouble("CommunityRating")>0 }} " +
+                    "high=${count { it.optDouble("CommunityRating")>=7.5 }} file=${count { it.optString("LocationType") in listOf("FileSystem","Remote") }} " +
+                    "media=${count { it.optInt("MediaSourceCount")>0 }} user=${count { it.has("UserData") }} " +
+                    "poster=${count { it.optJSONObject("ImageTags")?.has("Primary")==true }}")
+                list
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+              catch (_: Exception) { log("$label failed"); emptyList() }
+        }
+        val path = "/emby/Users/$userId/Items"
+        val params = mapOf("Recursive" to "true", "Limit" to "60", "SortBy" to "PremiereDate", "SortOrder" to "Descending",
+            "MinPremiereDate" to date(365)+"T00:00:00Z", "MaxPremiereDate" to date(0)+"T23:59:59Z")
+        log("begin")
+        val seasons = sample("seasons", path, params + ("IncludeItemTypes" to "Season"))
+        val shows = sample("series", path, params + mapOf("IncludeItemTypes" to "Series", "MinCommunityRating" to "7.5"))
+        val episodes = sample("episodes", path, params + ("IncludeItemTypes" to "Episode"))
+        val pairs = (seasons + episodes.filter { it.optInt("IndexNumber")==1 }).mapNotNull {
+            val number = it.optInt(if (it.optString("Type")=="Season") "IndexNumber" else "ParentIndexNumber")
+            val id = it.optString("SeriesId")
+            if (number>0 && id.isNotBlank()) id to number else null
+        }.distinctBy { it.first }.take(48)
+        val parents = if (pairs.isEmpty()) emptyList() else sample("parents", path, mapOf("Ids" to pairs.joinToString(",") { it.first }))
+        val rated = parents.filter { it.optDouble("CommunityRating")>=7.5 }.map { it.optString("Id") }.toSet()
+        val check = (pairs.filter { it.second > 1 && it.first in rated }.take(2) +
+            shows.take(2).map { it.optString("Id") to 1 }).filter { it.first.matches(Regex("[a-zA-Z0-9-]+")) }
+        var valid = 0
+        for ((id,season) in check) {
+            val rows = sample("opening", "/emby/Shows/$id/Episodes", mapOf("Season" to "$season","UserId" to userId,"Limit" to "3",
+                "MediaTypes" to "Video","IsUnaired" to "false","IsPlaceHolder" to "false"))
+            if (rows.any { it.optInt("ParentIndexNumber")==season && it.optInt("IndexNumber")==1 &&
+                    it.optString("PremiereDate").take(10) in date(365)..date(0) && it.optString("SeriesId")==id }) valid++
+        }
+        log("done checked=${check.size} valid=$valid elapsedMs=${android.os.SystemClock.elapsedRealtime()-start}")
+    }
+
     // ---- search ---------------------------------------------------------------------
 
     /**

@@ -193,7 +193,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     rowsError = if (allFailed || rows.isEmpty()) firstError else null,
                 )
             }
-            if (!allFailed) saveCachedRows(_state.value.rows)
+            if (!allFailed) {
+                saveCachedRows(_state.value.rows)
+                if (probeOnce.compareAndSet(false, true)) {
+                    delay(4500)
+                    if (prefs.isLoggedIn) withContext(Dispatchers.IO) { emby.measureDiscovery() }
+                }
+            }
             if (firstError != null) Diagnostics.log("Emby：$firstError")
         }
     }
@@ -436,6 +442,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private companion object {
+        val probeOnce = java.util.concurrent.atomic.AtomicBoolean()
         const val ROWS_CACHE = "rows_cache.json"
         const val APPS_TTL_MS = 10 * 60 * 1000L
         const val ROWS_TTL_MS = 90 * 1000L
