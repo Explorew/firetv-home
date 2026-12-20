@@ -65,6 +65,12 @@ internal class DiscoveryCatalog(
 
     fun chartGaps() = shelves.value.chartGaps()
 
+    internal fun formatSample(offset: Int): List<String> {
+        val choice = selection
+        return shelves.value[choice.key]?.filtered(choice)?.entries.orEmpty()
+            .drop(offset).take(40).map { it.item.id }
+    }
+
     /** Only counts for the first rows of the active list. No network requests or item identifiers. */
     fun detailSources(): String {
         val choice = selection

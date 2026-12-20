@@ -303,6 +303,7 @@ internal fun DiscoveryScreen(
             ItemMenu(
                 target = MenuTarget.Media(item, allowDismiss = false),
                 actions = actions, posterPx = posterPx, widePx = 0, onOpen = openItem,
+                capture = { BrowsePosition(item.id, remembered.intValue, top.intValue) },
                 onPinChanged = { _, _ -> }, onDismiss = { menu = null },
             )
         }

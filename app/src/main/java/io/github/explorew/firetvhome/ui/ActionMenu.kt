@@ -3,6 +3,8 @@ package io.github.explorew.firetvhome.ui
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -61,6 +63,7 @@ data class MenuAction(
     val destructive: Boolean = false,
     /** Opens another app or a system screen: the menu closes at once instead of animating. */
     val leavesApp: Boolean = false,
+    val stayOpen: Boolean = false,
     val run: () -> Unit,
 )
 
@@ -86,6 +89,7 @@ fun ActionMenu(
     facts: List<String>,
     actions: List<MenuAction>,
     onDismiss: () -> Unit,
+    onBack: (() -> Unit)? = null,
     artwork: (@Composable BoxScope.() -> Unit)? = null,
 ) {
     val preview = LocalPreviewMenu.current != null
@@ -123,7 +127,7 @@ fun ActionMenu(
             shown.animateTo(1f, Motion.enter<Float>(Motion.MENU_IN_MS))
         }
     }
-    SafeBackHandler { close(null) }
+    SafeBackHandler { if (onBack == null) close(null) else onBack() }
 
     Box(
         Modifier
@@ -186,11 +190,14 @@ fun ActionMenu(
                 }
             }
             Spacer(Modifier.height(24.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(
+                Modifier.verticalScroll(remember { ScrollState(0) }),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 actions.forEachIndexed { index, action ->
                     MenuRow(
                         action = action,
-                        onClick = { close(action) },
+                        onClick = { if (action.stayOpen) action.run() else close(action) },
                         modifier = if (index == 0) Modifier.focusRequester(first) else Modifier,
                     )
                 }
@@ -207,7 +214,7 @@ private fun MenuRow(action: MenuAction, onClick: () -> Unit, modifier: Modifier 
     Row(
         modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(if (action.detail == null) 48.dp else 66.dp)
             .background(if (focused) Color.White else Color.Transparent, MenuRowShape)
             .onFocusChanged { focused = it.isFocused || previewFocused }
             .dpadClickable(click = onClick)
@@ -221,15 +228,21 @@ private fun MenuRow(action: MenuAction, onClick: () -> Unit, modifier: Modifier 
             modifier = Modifier.size(20.dp),
         )
         Spacer(Modifier.width(12.dp))
-        Text(
-            text = action.label,
-            style = TvType.MenuItem,
-            color = when {
-                focused -> Color.Black
-                action.destructive -> Palette.Error
-                else -> Color.White
-            },
-            maxLines = 1,
-        )
+        Column {
+            Text(
+                text = action.label,
+                style = if (action.detail == null) TvType.MenuItem else TvType.SettingTitle,
+                color = when {
+                    focused -> Color.Black
+                    action.destructive -> Palette.Error
+                    else -> Color.White
+                },
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            action.detail?.let {
+                Text(it, style = TvType.PanelFacts, color = if (focused) Color.DarkGray else FactsColor,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }

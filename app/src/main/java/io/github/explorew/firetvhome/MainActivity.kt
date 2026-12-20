@@ -8,6 +8,13 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.activity.result.contract.ActivityResultContracts
+import io.github.explorew.firetvhome.emby.PlayerStream
+import io.github.explorew.firetvhome.emby.Playable
+import io.github.explorew.firetvhome.emby.Version
+import io.github.explorew.firetvhome.core.BrowsePosition
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -28,8 +35,74 @@ class MainActivity : ComponentActivity() {
     /** Bumped whenever Home is pressed so the UI returns to the home screen. */
     private val homeSignal = mutableIntStateOf(0)
 
+    private var formats = "idle"
+    private var stream: PlayerStream? = null
+    private var lastPlayer = "idle"
+    private val external = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val ms = result.data?.getIntExtra("position", -1) ?: -1
+        lastPlayer = "returned=${result.resultCode == RESULT_OK} ms=$ms " + stream?.stats().orEmpty()
+        stopStream()
+    }
+
+    private fun stopStream() {
+        stream?.close()
+        stream = null
+    }
+
+    internal suspend fun versions(id: String) = withContext(Dispatchers.IO) {
+        vm.emby.playback.inspect(id)
+    }
+
+    internal suspend fun play(
+        item: Playable, choice: Version, chinese: Boolean, start: Int, position: BrowsePosition?,
+    ) {
+        val open = withContext(Dispatchers.IO) { vm.emby.playback.prepare(item, choice, chinese) }
+        check(hasWindowFocus() && lifecycle.currentState == Lifecycle.State.RESUMED)
+        stopStream()
+        val live = open()
+        stream = live
+        try {
+            val view = Intent(Intent.ACTION_VIEW)
+                .setClassName("com.brouken.player", "com.brouken.player.PlayerActivity")
+                .setDataAndType(android.net.Uri.parse(live.address), choice.mime)
+                .putExtra("title", "原片播放")
+                .putExtra("position", start)
+                .putExtra("return_result", true)
+            live.sub?.let {
+                val uris = arrayOf(android.net.Uri.parse(it))
+                view.putExtra("subs", uris)
+                view.putExtra("subs.enable", uris)
+                view.putExtra("subs.name", arrayOf("中文 · SRT"))
+            }
+            external.launch(view)
+            lastPlayer = "launched"
+            vm.openingDetails(position)
+        } catch (e: Exception) {
+            stopStream()
+            throw e
+        }
+    }
+
     // Explicit ADB diagnostics only. No titles, provider IDs, user data or routine log output.
     override fun dump(prefix: String, fd: FileDescriptor?, writer: PrintWriter, args: Array<String>?) {
+        if (args?.contains("--player-status") == true) {
+            writer.println(prefix + "player " + (stream?.stats() ?: lastPlayer))
+            return
+        }
+        if (args?.contains("--video-formats") == true) {
+            val offset = args.getOrNull(args.indexOf("--video-formats") + 1)?.toIntOrNull()
+            if (offset != null && offset in 0..240 && formats != "pending" && hasWindowFocus()) {
+                val sample = vm.discovery.formatSample(offset)
+                formats = "pending"
+                lifecycleScope.launch {
+                    formats = withContext(Dispatchers.IO) {
+                        runCatching { vm.emby.playback.formats(sample) }.getOrDefault("unavailable")
+                    }
+                }
+            }
+            formats.lines().forEach { writer.println(prefix + "formats " + it) }
+            return
+        }
         if (args?.contains("--detail-sources") == true) {
             writer.println(prefix + vm.discovery.detailSources())
             return
@@ -99,6 +172,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        stopStream()
         vm.onResume()
         HomeRedirectService.onHomeShown(this)
         lifecycleScope.launch { RedirectControl.rearm(applicationContext, "回到主页") }
@@ -111,6 +185,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        stopStream()
         runCatching { unregisterReceiver(packageChanges) }
         super.onDestroy()
     }

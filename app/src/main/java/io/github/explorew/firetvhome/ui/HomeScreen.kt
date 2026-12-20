@@ -483,6 +483,7 @@ fun HomeScreen(
                     widePx = widePx,
                     onOpen = openItem,
                     onPinChanged = { app, pinned -> spot.focused = Spotlight.App(app, pinned) },
+                    capture = { focusedPosition.value?.invoke() },
                     onDismiss = { menu = null },
                 )
             }
@@ -1003,6 +1004,7 @@ internal fun ItemMenu(
     onOpen: (EmbyItem) -> Unit,
     onPinChanged: (AppEntry, Boolean) -> Unit,
     onDismiss: () -> Unit,
+    capture: () -> BrowsePosition? = { null },
 ) {
     val artPx = with(LocalDensity.current) { MenuArtWidth.roundToPx() }
     val artHeightPx = with(LocalDensity.current) { MenuArtHeight.roundToPx() }
@@ -1011,6 +1013,11 @@ internal fun ItemMenu(
             PlaceholderMenu(target.item, onOpen = onOpen, onRemove = { actions.removeFromQueue(it) }, onDismiss = onDismiss)
         } else {
             val item = target.item
+            var choosing by remember(item.id) { mutableStateOf(false) }
+            if (choosing) {
+                PlayerPicker(item, capture, onBack = { choosing = false }, onDismiss = onDismiss)
+                return
+            }
             val still = wideArtUrl(item, artPx, actions) ?: actions.backdropUrl(item, artPx)
             val poster = if (still == null) actions.posterUrl(item, artHeightPx) else null
             ActionMenu(
@@ -1028,6 +1035,10 @@ internal fun ItemMenu(
                 },
                 actions = buildList {
                     add(MenuAction("open", "在 Emby 中打开", Icons.Outlined.PlayArrow, leavesApp = true) { onOpen(item) })
+                    if ((item.type == "Movie" || item.isEpisode) && !item.missing && !item.virtual && !item.placeholder) {
+                        add(MenuAction("player", "用 Just Player 播放", Icons.AutoMirrored.Outlined.ListIcon,
+                            stayOpen = true) { choosing = true })
+                    }
                     if (item.isEpisode && item.seriesId != null) {
                         add(MenuAction("series", "打开整部剧", Icons.AutoMirrored.Outlined.ListIcon, leavesApp = true) { actions.openSeries(item) })
                     }

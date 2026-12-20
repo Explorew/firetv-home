@@ -61,6 +61,36 @@ class EmbyClient(
     private val userId: String get() = prefs.embyUserId ?: throw EmbyException("还没有登录 Emby")
     private val base: String get() = prefs.embyServer ?: throw EmbyException("还没有登录 Emby")
 
+    internal val playback by lazy {
+        val media = http.newBuilder().followRedirects(false).retryOnConnectionFailure(false)
+            .callTimeout(0, java.util.concurrent.TimeUnit.SECONDS).build()
+        val metadata = media.newBuilder().callTimeout(12, java.util.concurrent.TimeUnit.SECONDS).build()
+        Playback({ userId }, { base }) { path, params, range ->
+            val client = if (range == null || range == "bytes=0-1023") metadata else media
+            val url = (base + "/emby/" + path).toHttpUrlOrNull()!!.newBuilder().apply {
+                params.forEach { (k, v) -> addQueryParameter(k, v) }
+            }.build()
+            val initial = authed(Request.Builder().url(url)).header("Accept", "*/*")
+                .header("Accept-Encoding", "identity")
+            range?.let { initial.header("Range", it) }
+            var response = client.newCall(initial.build()).execute()
+            // Never forward the session headers on a signed CDN redirect.
+            repeat(3) {
+                if (!response.isRedirect) return@Playback response
+                val target = response.use { r ->
+                    r.header("Location")?.let { r.request.url.resolve(it) }?.takeIf {
+                        it.isHttps && it.username.isEmpty() && it.password.isEmpty() &&
+                            !it.toString().contains(prefs.embyToken.orEmpty())
+                    } ?: throw CheckFailure("redirect-rejected")
+                }
+                val redirected = Request.Builder().url(target).header("Accept-Encoding", "identity")
+                range?.let { redirected.header("Range", it) }
+                response = client.newCall(redirected.build()).execute()
+            }
+            response
+        }
+    }
+
     private fun authorization(userId: String): String =
         "Emby UserId=\"$userId\", Client=\"$CLIENT_NAME\", Device=\"$DEVICE_NAME\", " +
             "DeviceId=\"${prefs.deviceId}\", Version=\"${BuildConfig.VERSION_NAME}\""
