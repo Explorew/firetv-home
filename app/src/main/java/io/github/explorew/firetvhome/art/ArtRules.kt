@@ -66,39 +66,35 @@ private val SAFE_PATH = Regex("^/[A-Za-z0-9_-]{1,100}\\.(jpg|jpeg|png|webp)$")
 /** TMDb file paths look like "/kqjL17yufvn9OVLyXYpvtyrFfak.jpg"; anything else is refused. */
 fun isSafeImagePath(path: String?): Boolean = path != null && SAFE_PATH.matches(path)
 
-/** No text first (TMDb writes "no language" as null or "xx"), then Chinese, then English. */
-fun languageRank(language: String?): Int = when {
-    language.isNullOrBlank() || language.equals("xx", ignoreCase = true) -> 0
-    language.startsWith("zh", ignoreCase = true) -> 1
-    language.startsWith("en", ignoreCase = true) -> 2
-    else -> 3
-}
+private val TmdbImage.textless: Boolean
+    get() = language.isNullOrBlank() || language.equals("xx", ignoreCase = true)
 
-/**
- * The backdrop to use: about 16:9 and at least 960 px wide. Ranked by
- * language ([languageRank]: the hero writes the title over it, so text-free wins), then by
- * usable resolution at the sizes we actually fetch, then by TMDb users' votes.
- */
+private fun TmdbImage.isLandscape(minWidth: Int): Boolean =
+    width >= minWidth && height > 0 && width.toFloat() / height in 1.6f..1.9f
+
+/** The hero already draws its own title. Leave language-tagged artwork for the card. */
 fun pickBackdrop(images: List<TmdbImage>): TmdbImage? = images
-    .filter { isSafeImagePath(it.path) && it.isLandscape() }
-    .sortedWith(
+    .filter { it.textless && isSafeImagePath(it.path) && it.isLandscape(960) }
+    .minWithOrNull(
         compareBy<TmdbImage>(
-            { languageRank(it.language) },
             { if (it.width in 1920..MAX_ORIGINAL_WIDTH) 0 else if (it.width >= 1280) 1 else 2 },
             { -it.voteAverage },
             { -it.voteCount },
         ),
     )
-    .firstOrNull()
 
-private fun TmdbImage.isLandscape(): Boolean = width >= 960 && height > 0 && width.toFloat() / height in 1.6f..1.9f
+// A language tag is a hint that the image carries a title. Unlabelled stills
+// are too hard to identify at card size. Keep the list in request order.
+private val coverLanguages = listOf("zh", "en", "ja")
+internal val imageLanguages = coverLanguages.joinToString(",", prefix = "null,")
 
-/** Choose a second composition, never the hero file at a smaller CDN size. */
-fun pickCardBackdrop(images: List<TmdbImage>, heroPath: String): String? = images.asSequence()
-    .filter { it.path != heroPath && isSafeImagePath(it.path) && it.isLandscape() }
+fun pickCardCover(images: List<TmdbImage>, heroPath: String?): String? = images.asSequence()
+    .filter { it.path != heroPath && isSafeImagePath(it.path) && it.isLandscape(640) }
+    .filter { it.language?.lowercase() in coverLanguages }
     .minWithOrNull(
         compareBy<TmdbImage>(
-            { languageRank(it.language) },
+            { coverLanguages.indexOf(it.language?.lowercase()) },
+            { abs(it.width.toFloat() / it.height - 16f / 9f) },
             { -it.voteAverage },
             { -it.voteCount },
             { it.path },
@@ -142,7 +138,8 @@ object ArtCachePolicy {
     const val UNMATCHED_MS = 7 * DAY
 }
 
-/** Field 5 is original width. Field 6 is a distinct card path, "-" for none, absent on older TVs. */
+/** Field 5 is original width. Only "cover:" in field 6 marks a checked title cover.
+ * Old cards can be plot stills. Keep their hero and recheck only visible wide cards. */
 data class ArtEntry(
     val kind: Kind,
     val at: Long,
@@ -154,23 +151,32 @@ data class ArtEntry(
 ) {
     enum class Kind(val code: String) { FOUND("F"), NO_ART("N"), UNMATCHED("U") }
 
-    fun encode(): String = listOfNotNull(
-        kind.code, at.toString(), ref?.toString(), path,
-        sourceWidth.takeIf { it > 0 || cardChecked }?.toString(),
-        if (cardChecked) cardPath ?: "-" else null,
-    ).joinToString("|")
-
-    /** Preserve the hero, timestamp and width when supplementing a pre-upgrade record. */
-    fun withCard(images: List<TmdbImage>): ArtEntry {
-        val hero = path ?: return this
-        return copy(cardPath = pickCardBackdrop(images, hero), cardChecked = true)
+    fun encode(): String = when (kind) {
+        Kind.UNMATCHED -> "${kind.code}|$at"
+        Kind.NO_ART -> "${kind.code}|$at|$ref" + if (cardChecked) "|cover:-" else ""
+        Kind.FOUND -> listOfNotNull(
+            kind.code, at.toString(), ref?.toString(), path ?: "-",
+            sourceWidth.takeIf { it > 0 || cardChecked }?.toString(),
+            if (cardChecked) "cover:" + (cardPath ?: "-") else null,
+        ).joinToString("|")
     }
 
     companion object {
+        /** A cover can be the only usable image. In that case Emby supplies the backdrop. */
+        fun fromImages(at: Long, ref: TmdbRef, images: List<TmdbImage>, previous: ArtEntry? = null): ArtEntry? {
+            val keep = previous?.path?.takeUnless { path -> images.any { it.path == path && !it.textless } }
+            val hero = if (keep == null) pickBackdrop(images) else null
+            val path = keep ?: hero?.path
+            val cover = pickCardCover(images, path)
+            if (path == null && cover == null) return null
+            val width = if (keep != null) previous.sourceWidth else hero?.width ?: 0
+            return ArtEntry(Kind.FOUND, previous?.at ?: at, ref, path, width, cover, cardChecked = true)
+        }
+
         fun found(at: Long, ref: TmdbRef, path: String, sourceWidth: Int = 0) =
             ArtEntry(Kind.FOUND, at, ref, path, sourceWidth)
 
-        fun noArt(at: Long, ref: TmdbRef) = ArtEntry(Kind.NO_ART, at, ref)
+        fun noArt(at: Long, ref: TmdbRef) = ArtEntry(Kind.NO_ART, at, ref, cardChecked = true)
 
         fun unmatched(at: Long) = ArtEntry(Kind.UNMATCHED, at)
 
@@ -180,16 +186,21 @@ data class ArtEntry(
             return when (parts[0]) {
                 "F" -> {
                     val ref = parts.getOrNull(2)?.let(TmdbRef::parse) ?: return null
-                    val path = parts.getOrNull(3)?.takeIf(::isSafeImagePath) ?: return null
-                    val entry = found(at, ref, path, parts.getOrNull(4)?.toIntOrNull()?.takeIf { it > 0 } ?: 0)
-                    val card = parts.getOrNull(5) ?: return entry
+                    val rawPath = parts.getOrNull(3) ?: return null
+                    val path = rawPath.takeUnless { it == "-" }
+                    if (path != null && !isSafeImagePath(path)) return null
+                    val entry = ArtEntry(Kind.FOUND, at, ref, path, parts.getOrNull(4)?.toIntOrNull()?.takeIf { it > 0 } ?: 0)
+                    val card = parts.getOrNull(5)?.takeIf { it.startsWith("cover:") }?.removePrefix("cover:")
                     when {
-                        card == "-" -> entry.copy(cardChecked = true)
+                        card == "-" && path != null -> entry.copy(cardChecked = true)
                         card != path && isSafeImagePath(card) -> entry.copy(cardPath = card, cardChecked = true)
-                        else -> entry
+                        else -> entry.takeIf { path != null }
                     }
                 }
-                "N" -> noArt(at, parts.getOrNull(2)?.let(TmdbRef::parse) ?: return null)
+                "N" -> {
+                    val ref = parts.getOrNull(2)?.let(TmdbRef::parse) ?: return null
+                    ArtEntry(Kind.NO_ART, at, ref, cardChecked = parts.getOrNull(3) == "cover:-")
+                }
                 "U" -> unmatched(at)
                 else -> null
             }
@@ -226,7 +237,11 @@ fun cacheUse(entry: ArtEntry?, now: Long, visibleWideCard: Boolean = false): Cac
             age < ArtCachePolicy.MAX_AGE_MS -> CacheUse.SHOW_AND_REFRESH
             else -> CacheUse.LOOK_UP
         }
-        ArtEntry.Kind.NO_ART -> if (age < ArtCachePolicy.NO_ART_MS) CacheUse.SKIP else CacheUse.LOOK_UP
+        ArtEntry.Kind.NO_ART -> when {
+            visibleWideCard && !entry.cardChecked -> CacheUse.LOOK_UP
+            age < ArtCachePolicy.NO_ART_MS -> CacheUse.SKIP
+            else -> CacheUse.LOOK_UP
+        }
         ArtEntry.Kind.UNMATCHED -> if (age < ArtCachePolicy.UNMATCHED_MS) CacheUse.SKIP else CacheUse.LOOK_UP
     }
 }

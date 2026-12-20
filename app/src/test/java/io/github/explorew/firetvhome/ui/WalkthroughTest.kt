@@ -1,9 +1,14 @@
 package io.github.explorew.firetvhome.ui
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
@@ -92,8 +97,7 @@ class WalkthroughTest {
 
     @Test
     fun home51DifferentContinueArt() {
-        // Reuse the sample skyline as this film's second still. Keep the
-        // episode using that fixture off screen in this scenario.
+        // Reuse the sample skyline for the cover. Keep its episode off screen.
         val state = library.copy(rows = library.rows.map {
             if (it.kind == RowKind.NEXT_UP) it.copy(items = it.items.drop(1)) else it
         })
@@ -112,22 +116,46 @@ class WalkthroughTest {
     }
 
     @Test
-    fun continueCardsKeepEpisodeStillsAndReserveTheHeroForTheBackground() {
+    fun home53LongConcertTitle() {
+        val concert = latest[5].copy(
+            name = "BLUE HOUR 10周年巡回演唱会",
+            genres = listOf("音乐", "现场"),
+            overview = "从第一场小型演出到这次巡演的最后一站，熟悉的旋律再次响起。",
+            userData = UserData(playedPercentage = 37.0),
+        )
+        val state = library.copy(rows = library.rows.map {
+            if (it.kind == RowKind.RESUME) it.copy(items = listOf(concert, resume[1], resume[0])) else it
+        })
+        withAlternateArt(resume[1]) {
+            home("53_concert_cover", state, focus = "item:l6")
+        }
+    }
+
+    @Test
+    fun continueCardsUseShowCoversAndNeverFallBackToEpisodeStills() {
         val movie = resume[1]
-        assertEquals("art://thumb/m1", continueArtUrl(movie, 448, 252, FakeActions))
-        assertNull(continueArtUrl(recommended[2], 448, 252, FakeActions)) // use its poster
+        assertNull(TmdbArt.cardUrl(movie, 448))
+        assertEquals("art://poster/m1", continuePosterUrl(movie, 252, FakeActions))
         withAlternateArt(movie) {
-            assertEquals(tmdbImageUrl("/skyline.jpg", 448), continueArtUrl(movie, 448, 252, FakeActions))
+            assertEquals(tmdbImageUrl("/skyline.jpg", 448), TmdbArt.cardUrl(movie, 448))
             assertEquals(tmdbImageUrl("/tracks.jpg", 1920, 1920), backdropSources(movie, BackdropSize.FULL_HD, FakeActions).first().url)
             val episode = resume.first().copy(seriesId = movie.id, imageTags = mapOf("Primary" to "still"))
-            assertEquals("art://thumb/e1", continueArtUrl(episode, 448, 252, FakeActions))
+            assertEquals(TmdbArt.cardUrl(movie, 448), TmdbArt.cardUrl(episode, 448))
+            assertEquals("art://poster/e1", continuePosterUrl(episode, 252, FakeActions))
+            assertNull(continuePosterUrl(episode.copy(seriesPrimaryImageTag = null), 252, FakeActions))
+            assertNull(continuePosterUrl(episode.copy(seriesId = null), 252, FakeActions))
         }
     }
 
     private fun withAlternateArt(movie: EmbyItem, test: () -> Unit) {
         val key = artKey(movie)
-        val entry = ArtEntry.found(1, TmdbRef(TmdbRef.Kind.MOVIE, 1), "/tracks.jpg", 1920)
-            .withCard(listOf(TmdbImage(path = "/skyline.jpg", width = 1280, height = 720)))
+        val entry = ArtEntry.fromImages(
+            1, TmdbRef(TmdbRef.Kind.MOVIE, 1),
+            listOf(
+                TmdbImage(path = "/tracks.jpg", width = 1920, height = 1080),
+                TmdbImage(path = "/skyline.jpg", width = 1280, height = 720, language = "zh"),
+            ),
+        )!!
         val prior = TmdbArt.found.put(key, entry)
         try {
             test()
@@ -153,7 +181,7 @@ class WalkthroughTest {
             candidates,
         )
         assertEquals(1, backdropSources(movie, full, FakeActions) { _, _ -> "tmdb/1280" }.count { it.url.startsWith("tmdb/") })
-        assertEquals("art://thumb/e3", backdropSources(nextUp.first(), hd, FakeActions).single().url)
+        assertEquals("art://thumb/e3", backdropSources(nextUp.first(), hd, FakeActions).first().url)
         assertEquals(emptyList<BackdropSource>(), backdropSources(movie.copy(id = "none"), full, FakeActions))
     }
 
@@ -507,8 +535,14 @@ class WalkthroughTest {
             listOf("e1", "m1", "e2", "r3", "r6").forEach { id -> load("backdrop_$id")?.let { out["art://backdrop/$id"] = it } }
             listOf("e1", "m1", "e2", "e3", "e4").forEach { id -> load("thumb_$id")?.let { out["art://thumb/$id"] = it } }
             out[tmdbImageUrl("/tracks.jpg", 1920, 1920)] = out.getValue("art://backdrop/m1")
-            out[tmdbImageUrl("/skyline.jpg", 448)] = out.getValue("art://thumb/e3")
             listOf("e1", "m1", "r3", "r6").forEach { id -> load("logo_$id")?.let { out["art://logo/$id"] = it } }
+            listOf("e4", "e3", "e2", "e1", "m1").forEachIndexed { i, id ->
+                out["art://poster/$id"] = out.getValue("art://poster/l${i + 1}")
+            }
+            val cover = out.getValue("art://thumb/e3").asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, true)
+            val logo = out.getValue("art://logo/m1").asAndroidBitmap()
+            Canvas(cover).drawBitmap(logo, Rect(0, 0, 440, 180), Rect(96, 74, 360, 182), Paint(Paint.FILTER_BITMAP_FLAG))
+            out[tmdbImageUrl("/skyline.jpg", 448)] = cover.asImageBitmap()
             out
         }
 
@@ -551,6 +585,8 @@ class WalkthroughTest {
             id = id,
             name = name,
             type = "Episode",
+            seriesId = "show-$id",
+            seriesPrimaryImageTag = "poster",
             seriesName = series,
             seasonNumber = season,
             episodeNumber = episode,

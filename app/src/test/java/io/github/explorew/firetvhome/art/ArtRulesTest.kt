@@ -63,10 +63,13 @@ class ArtRulesTest {
     // ---- choosing a backdrop ------------------------------------------------------------------
 
     @Test
-    fun prefersTextlessThenChineseThenEnglish() {
+    fun reservesTextlessArtForTheHeroAndPrefersChineseCovers() {
         val images = listOf(image("/en.jpg", "en"), image("/zh.jpg", "zh"), image("/none.jpg", null), image("/ja.jpg", "ja"))
         assertEquals("/none.jpg", pickBackdrop(images)?.path)
-        assertEquals("/zh.jpg", pickBackdrop(images.filter { it.path != "/none.jpg" })?.path)
+        assertNull(pickBackdrop(images.filter { it.path != "/none.jpg" }))
+        assertEquals("/zh.jpg", pickCardCover(images, "/none.jpg"))
+        assertEquals("/en.jpg", pickCardCover(images.filter { it.language != "zh" }, null))
+        assertEquals("/ja.jpg", pickCardCover(images.takeLast(1), null))
         assertEquals("/none.jpg", pickBackdrop(listOf(image("/en.jpg", "en"), image("/none.jpg", "xx")))?.path)
     }
 
@@ -105,18 +108,44 @@ class ArtRulesTest {
     }
 
     @Test
-    fun separateCardExcludesTheHeroAndRanksOtherStillsConsistently() {
+    fun coverExcludesTheHeroAndRejectsUnlabelledStillsEvenWithBetterVotes() {
         val hero = image("/hero.jpg", votes = 10.0)
         val other = image("/scene.jpg", width = 1280, height = 720, votes = 8.0)
         val choices = listOf(
             hero, hero.copy(language = "zh"), image("/text.jpg", "zh", votes = 9.0),
-            image("/portrait.jpg", width = 1080, height = 1920, votes = 10.0),
-            image("/../bad.jpg", votes = 10.0), image("/less.jpg", votes = 5.0), other,
+            image("/portrait.jpg", "zh", width = 1080, height = 1920, votes = 10.0),
+            image("/../bad.jpg", "zh", votes = 10.0), image("/less.jpg", "zh", votes = 5.0), other,
         )
         assertEquals(hero, pickBackdrop(choices))
-        assertEquals("/scene.jpg", pickCardBackdrop(choices, "/hero.jpg"))
-        assertEquals("/scene.jpg", pickCardBackdrop(choices.reversed(), "/hero.jpg"))
-        assertNull(pickCardBackdrop(listOf(hero, hero.copy(width = 3840, height = 2160)), "/hero.jpg"))
+        assertEquals("/text.jpg", pickCardCover(choices, "/hero.jpg"))
+        assertEquals("/text.jpg", pickCardCover(choices.reversed(), "/hero.jpg"))
+        assertNull(pickCardCover(listOf(hero, other, image("/blank.jpg", "xx")), "/hero.jpg"))
+    }
+
+    @Test
+    fun smallerTitledArtCanStandAloneWithoutBeingStretchedOverTheHero() {
+        val ref = TmdbRef(TmdbRef.Kind.MOVIE, 1)
+        val cover = image("/cover.jpg", "ja", 640, 360)
+        val entry = ArtEntry.fromImages(42, ref, listOf(cover))!!
+        assertNull(entry.path)
+        assertEquals(cover.path, entry.cardPath)
+        assertEquals(entry, ArtEntry.decode(entry.encode()))
+        assertNull(ArtEntry.fromImages(42, ref, listOf(cover.copy(width = 639), cover.copy(height = 300))))
+        assertNull(ArtEntry.decode("F|42|movie:1|-|0|cover:-"))
+        assertNull(ArtEntry.decode("F|42|movie:1|-|0|cover:/../bad.jpg"))
+    }
+
+    @Test
+    fun aLegacyHeroWithLetteringCanMoveToTheCard() {
+        val ref = TmdbRef(TmdbRef.Kind.MOVIE, 1)
+        val old = ArtEntry.found(1, ref, "/title.jpg", 1920)
+        val images = listOf(image("/title.jpg", "en"), image("/new.jpg", width = 1280, height = 720))
+        val entry = ArtEntry.fromImages(42, ref, images, old)!!
+        assertEquals("/new.jpg", entry.path)
+        assertEquals(1280, entry.sourceWidth)
+        assertEquals("/title.jpg", entry.cardPath)
+        assertEquals(1L, entry.at)
+        assertEquals(old.copy(cardChecked = true), ArtEntry.fromImages(42, ref, emptyList(), old))
     }
 
     @Test
@@ -124,7 +153,10 @@ class ArtRulesTest {
         val legacy = ArtEntry.decode("F|123|movie:1|/hero.jpg|1920")!!
         assertEquals(CacheUse.SHOW, cacheUse(legacy, 456))
         assertEquals(CacheUse.ADD_CARD, cacheUse(legacy, 456, visibleWideCard = true))
-        val upgraded = legacy.withCard(listOf(image("/new.jpg"), image("/hero.jpg")))
+        for (oldCard in listOf("/scene.jpg", "-", "cover:/hero.jpg", "cover:https://example.com/a.jpg")) {
+            assertEquals(legacy, ArtEntry.decode(legacy.encode() + "|" + oldCard))
+        }
+        val upgraded = ArtEntry.fromImages(456, legacy.ref!!, listOf(image("/new.jpg", "zh"), image("/hero.jpg")), legacy)!!
         assertEquals(legacy.copy(cardPath = "/new.jpg", cardChecked = true), upgraded)
         assertEquals(upgraded, ArtEntry.decode(upgraded.encode()))
         assertEquals(CacheUse.SHOW, cacheUse(upgraded, 456, visibleWideCard = true))
@@ -135,7 +167,8 @@ class ArtRulesTest {
 
     @Test
     fun oneStillNeedsNoRepeatLookupEvenOnAnOlderCacheWithoutWidth() {
-        val entry = ArtEntry.decode("F|1|tv:1|/only.jpg")!!.withCard(listOf(image("/only.jpg")))
+        val old = ArtEntry.decode("F|1|tv:1|/only.jpg")!!
+        val entry = ArtEntry.fromImages(2, old.ref!!, listOf(image("/only.jpg")), old)!!
         assertNull(entry.cardPath)
         assertTrue(entry.cardChecked)
         assertEquals(entry, ArtEntry.decode(entry.encode()))
@@ -181,11 +214,21 @@ class ArtRulesTest {
         val found = ArtEntry.found(1_000L, TmdbRef(TmdbRef.Kind.TV, 1399), "/a.jpg")
         assertEquals("F|1000|tv:1399|/a.jpg", found.encode())
         assertEquals(found, ArtEntry.decode(found.encode()))
-        assertEquals(ArtEntry.noArt(5L, TmdbRef(TmdbRef.Kind.MOVIE, 1)), ArtEntry.decode("N|5|movie:1"))
+        val noArt = ArtEntry.noArt(5L, TmdbRef(TmdbRef.Kind.MOVIE, 1))
+        assertEquals(noArt, ArtEntry.decode(noArt.encode()))
         assertEquals(ArtEntry.unmatched(7L), ArtEntry.decode("U|7"))
         assertNull(ArtEntry.decode("F|1|tv:1|https://evil.example/a.jpg"))
         assertNull(ArtEntry.decode("F|x|tv:1|/a.jpg"))
         assertNull(ArtEntry.decode("garbage"))
+    }
+
+    @Test
+    fun legacyMissesAreRetriedOnceWhenNeededForACover() {
+        val old = ArtEntry.decode("N|5|movie:1")!!
+        assertEquals(CacheUse.SKIP, cacheUse(old, 6))
+        assertEquals(CacheUse.LOOK_UP, cacheUse(old, 6, visibleWideCard = true))
+        val updated = ArtEntry.noArt(6, old.ref!!)
+        assertEquals(CacheUse.SKIP, cacheUse(ArtEntry.decode(updated.encode()), 7, visibleWideCard = true))
     }
 
     @Test

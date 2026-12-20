@@ -142,10 +142,10 @@ class TmdbClient(private val key: TmdbKey, private val http: OkHttpClient = Http
         get("/3/authentication", emptyMap())
     }
 
-    /** Backdrops without text, in Chinese or in English (TMDb's `null` means no text). */
+    /** Ask for unlabelled backgrounds and localized covers in the same request. */
     suspend fun backdrops(ref: TmdbRef): List<TmdbImage> =
         decode<TmdbImagesResult>(
-            get("/3/${ref.kind.path}/${ref.id}/images", mapOf("include_image_language" to "null,zh,en")),
+            get("/3/${ref.kind.path}/${ref.id}/images", mapOf("include_image_language" to imageLanguages)),
         ).backdrops
 
     /** [source] is `imdb_id` or `tvdb_id`. */

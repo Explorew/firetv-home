@@ -64,6 +64,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -411,21 +412,48 @@ private fun BoxScope.Artwork(title: String, url: String?, width: Dp, height: Dp)
     }
 }
 
-/** The landscape still; else the poster on its own colours; else the title tile. */
+/** When wrapping, keep a Latin name on its own line ahead of a CJK subtitle. */
+internal fun splitMixedTitle(title: String): String {
+    val gap = title.lastIndexOf(' ')
+    if (gap <= 0 || title.length <= 7) return title
+    val name = title.substring(0, gap)
+    val subtitle = title.substring(gap + 1)
+    return if (!name.hasCjk() && subtitle.hasCjk()) "$name\n$subtitle" else title
+}
+
+/** Keep a title visible even when a cover or a poster fails to load. */
 @Composable
-private fun BoxScope.WideArtwork(title: String, still: String?, poster: String?, width: Dp, height: Dp) {
-    var stage by remember(still, poster) {
+private fun BoxScope.WideArtwork(title: String, cover: String?, poster: String?, width: Dp, height: Dp) {
+    var stage by remember(cover, poster) {
         mutableIntStateOf(
             when {
-                still != null -> 0
+                cover != null -> 0
                 poster != null -> 1
                 else -> 2
             },
         )
     }
     when (stage) {
-        0 -> RemoteImage(still, title, width, height, Modifier.fillMaxSize(), onFailed = { stage = if (poster != null) 1 else 2 })
-        1 -> PosterStill(poster, title, width, height, Modifier.fillMaxSize(), onFailed = { stage = 2 })
+        0 -> RemoteImage(
+            cover, title, width, height, Modifier.fillMaxSize(),
+            contentScale = ContentScale.Fit,
+            onFailed = { stage = if (poster != null) 1 else 2 },
+        )
+        1 -> {
+            PosterStill(poster, null, width, height, Modifier.fillMaxSize(), besideTitle = true, onFailed = { stage = 2 })
+            Text(
+                text = remember(title) { splitMixedTitle(title) },
+                style = (if (title.length <= 6) TvType.TileTitleLarge else TvType.TileTitle).copy(lineBreak = LineBreak.Heading),
+                color = Palette.Text,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxWidth()
+                    .padding(start = height * (2f / 3f) + 7.dp, end = 7.dp),
+            )
+        }
         else -> TitleTile(title, large = true)
     }
 }
@@ -441,6 +469,7 @@ fun PosterStill(
     width: Dp,
     height: Dp,
     modifier: Modifier = Modifier,
+    besideTitle: Boolean = false,
     onFailed: (() -> Unit)? = null,
 ) {
     if (url == null) return
@@ -449,17 +478,19 @@ fun PosterStill(
     val heightPx = with(density) { height.roundToPx() }
     val preview: ImageBitmap? = LocalPreviewImages.current?.get(url)
     if (preview != null) {
-        val baked = remember(url, widthPx, heightPx) { bakePosterStill(preview.asAndroidBitmap(), widthPx, heightPx).asImageBitmap() }
+        val baked = remember(url, widthPx, heightPx, besideTitle) {
+            bakePosterStill(preview.asAndroidBitmap(), widthPx, heightPx, besideTitle).asImageBitmap()
+        }
         Image(baked, contentDescription, modifier, contentScale = ContentScale.Crop)
         return
     }
     val context = LocalContext.current
-    val request = remember(url, widthPx, heightPx) {
+    val request = remember(url, widthPx, heightPx, besideTitle) {
         ImageRequest.Builder(context)
             .data(url)
             // The poster URL already asks the server for the slot's height.
             .size(CoilSize.ORIGINAL)
-            .transformations(PosterStillTransformation(widthPx, heightPx))
+            .transformations(PosterStillTransformation(widthPx, heightPx, besideTitle))
             .crossfade(160)
             .build()
     }

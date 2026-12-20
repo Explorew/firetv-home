@@ -24,7 +24,6 @@ import io.github.explorew.firetvhome.art.TmdbRef
 import io.github.explorew.firetvhome.art.cacheUse
 import io.github.explorew.firetvhome.art.externalIdsOf
 import io.github.explorew.firetvhome.art.kindOf
-import io.github.explorew.firetvhome.art.pickBackdrop
 import io.github.explorew.firetvhome.art.pickSearchHit
 import io.github.explorew.firetvhome.art.refFromFind
 import io.github.explorew.firetvhome.art.tmdbImageUrl
@@ -106,7 +105,7 @@ object TmdbArt {
     /** Newest first. */
     val log: SnapshotStateList<String> = mutableStateListOf()
 
-    /** Library id (an episode's show) → available backdrop and its original width. */
+    /** Library id (an episode's show) → backdrop and/or title cover. */
     val found: SnapshotStateMap<String, ArtEntry> = mutableStateMapOf()
 
     /** TMDb's art for [item] at [widthPx], or null to use Emby's. */
@@ -286,7 +285,10 @@ object TmdbArt {
                         show[k] = entry
                         stale++
                     }
-                    CacheUse.SKIP -> settled += k
+                    CacheUse.SKIP -> {
+                        // Older "no art" lookups did not consider smaller or Japanese covers.
+                        if (cacheUse(entry, now, visibleWideCard = true) == CacheUse.SKIP) settled += k
+                    }
                     CacheUse.LOOK_UP -> Unit
                 }
             }
@@ -522,17 +524,13 @@ object TmdbArt {
             client.backdrops(ref)
         } catch (e: TmdbException) {
             if (e.failure == TmdbException.Failure.NOT_FOUND) {
-                job.supplement?.let { return Outcome.Found(it.withCard(emptyList()), 0) }
+                job.supplement?.let { return Outcome.Found(it.copy(cardChecked = true), 0) }
                 return Outcome.Unmatched("TMDb 上已经没有 $ref")
             }
             throw e
         }
-        val hero = job.supplement ?: run {
-            val image = pickBackdrop(images) ?: return Outcome.NoArt(ref)
-            val path = image.path ?: return Outcome.NoArt(ref)
-            ArtEntry.found(System.currentTimeMillis(), ref, path, image.width)
-        }
-        val entry = hero.withCard(images)
+        val entry = ArtEntry.fromImages(System.currentTimeMillis(), ref, images, job.supplement)
+            ?: return Outcome.NoArt(ref)
         // A failed card download must not discard a good full-size backdrop.
         if (job.probe && !job.refresh && synchronized(lock) { job.key in shown }) {
             entry.cardPath?.let { warmCard(it) }
@@ -613,7 +611,7 @@ object TmdbArt {
                     note("《$title》在后台更新了 TMDb 的图（${entry.ref}），下次启动换上，${ms}ms")
                 } else {
                     withContext(Dispatchers.Main) { found[job.key] = entry }
-                    val card = if (entry.cardPath != null) "有独立横卡" else "无第二张横图"
+                    val card = if (entry.cardPath != null) "有横版封面" else "无横版封面"
                     note("《$title》用 TMDb 的图（${entry.ref}，${outcome.candidates} 张里挑的，$card），${ms}ms")
                 }
             }
@@ -728,6 +726,3 @@ object TmdbArt {
 
 /** The library id whose art stands for [item]: an episode borrows its show's. */
 internal fun artKey(item: EmbyItem): String = if (item.isEpisode) item.seriesId ?: item.id else item.id
-
-/** True when a 接着看 card shows TMDb's art: an episode with its own still keeps the still. */
-internal fun usesTmdbCardArt(item: EmbyItem): Boolean = !(item.isEpisode && item.imageTags["Primary"] != null)

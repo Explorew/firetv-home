@@ -81,6 +81,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -142,7 +143,7 @@ private data class HomeRow(
     val title: String,
     val subtitle: String?,
     val items: List<EmbyItem>,
-    /** Landscape stills with a progress line (接着看); posters otherwise. */
+    /** Landscape covers with a progress line (接着看); posters otherwise. */
     val wide: Boolean,
     val allowDismiss: Boolean,
     /** The 待看 row: its cards can be removed from it. */
@@ -397,16 +398,10 @@ fun HomeScreen(
                                 modifier = alignRow(index),
                                 firstItemModifier = if (position == 0) Modifier.focusRequester(firstFocus) else Modifier,
                                 imageUrl = { item ->
-                                    when {
-                                        !row.wide -> actions.posterUrl(item, posterPx)
-                                        !showBackdrops -> wideArtUrl(item, widePx, actions)
-                                        else -> continueArtUrl(item, widePx, wideHeightPx, actions)
-                                    }
+                                    if (row.wide) TmdbArt.cardUrl(item, widePx) else actions.posterUrl(item, posterPx)
                                 },
                                 trackArt = tmdbOn,
-                                distinctArt = row.wide && showBackdrops,
-                                // For 接着看 cards whose title has no landscape still.
-                                stillPosterUrl = { item -> actions.posterUrl(item, wideHeightPx) },
+                                coverPosterUrl = { item -> continuePosterUrl(item, wideHeightPx, actions) },
                                 onFocus = { spot.focused = Spotlight.Media(it) },
                                 onClick = openItem,
                                 onMenu = { menu = MenuTarget.Media(it, row.allowDismiss, row.queued) },
@@ -509,7 +504,7 @@ private fun HeroContent(spotlight: Spotlight) {
     when (spotlight) {
         is Spotlight.Media -> {
             val item = spotlight.item
-            HeroTitle(item.displayTitle)
+            HeroTitle(item.displayTitle, media = true)
             episodeLine(item)?.let { line ->
                 Text(
                     text = line,
@@ -534,23 +529,31 @@ private fun HeroContent(spotlight: Spotlight) {
     }
 }
 
-/** One line, as large as fits: long titles shrink (down to 36 sp) instead of wrapping. */
+/** Keep long media titles on the shaded side, away from lettering in the artwork. */
 @Composable
-private fun HeroTitle(text: String) {
+private fun HeroTitle(text: String, media: Boolean = false) {
     val measurer = rememberTextMeasurer(cacheSize = 2)
     val density = LocalDensity.current
-    val style = remember(text, density) {
+    val maxWidth = if (media) 380.dp else TitleMaxWidth
+    val (label, style) = remember(text, density, media) {
         val base = TvType.HeroTitle.copy(letterSpacing = titleTracking(text))
-        val max = with(density) { TitleMaxWidth.toPx() }
+        val max = with(density) { maxWidth.toPx() }
         val width = measurer.measure(text, base, softWrap = false, maxLines = 1).size.width
-        if (width <= max) base else base.copy(fontSize = (base.fontSize.value * max / width).coerceAtLeast(36f).sp)
+        if (width <= max) return@remember text to base
+        val fit = base.fontSize.value * (max - 2) / width
+        if (!media || fit >= 36f) return@remember text to base.copy(fontSize = fit.coerceAtLeast(36f).sp)
+        val twoLines = base.copy(fontSize = 36.sp, lineHeight = 41.sp, lineBreak = LineBreak.Heading)
+        val split = splitMixedTitle(text)
+        val fits = split != text && measurer.measure(split, twoLines, softWrap = false).size.width <= max
+        (if (fits) split else text) to twoLines
     }
     Text(
-        text = text,
+        text = label,
         style = style,
         color = Palette.Text,
-        maxLines = 1,
-        softWrap = false,
+        modifier = Modifier.widthIn(max = maxWidth),
+        maxLines = if (media) 2 else 1,
+        softWrap = media,
         overflow = TextOverflow.Ellipsis,
     )
 }
@@ -669,8 +672,7 @@ private fun MediaRowView(
     firstItemModifier: Modifier,
     imageUrl: (EmbyItem) -> String?,
     trackArt: Boolean,
-    distinctArt: Boolean,
-    stillPosterUrl: (EmbyItem) -> String?,
+    coverPosterUrl: (EmbyItem) -> String?,
     onFocus: (EmbyItem) -> Unit,
     onClick: (EmbyItem) -> Unit,
     onMenu: (EmbyItem) -> Unit,
@@ -683,13 +685,12 @@ private fun MediaRowView(
     ) {
         itemsIndexed(row.items, key = { _, item -> item.id }) { index, item ->
             val itemModifier = (if (index == 0) firstItemModifier else Modifier).menuKey { onMenu(item) }
-            if (trackArt) TrackOnScreen(item, probe = distinctArt && usesTmdbCardArt(item))
+            if (trackArt) TrackOnScreen(item, probe = row.wide)
             if (row.wide) {
-                val still = imageUrl(item)
                 WideCard(
                     title = item.displayTitle,
-                    imageUrl = still,
-                    posterUrl = stillPosterUrl(item),
+                    imageUrl = imageUrl(item),
+                    posterUrl = coverPosterUrl(item),
                     progress = item.progress,
                     onClick = { onClick(item) },
                     onLongClick = { onMenu(item) },
@@ -1076,29 +1077,16 @@ private fun fallbackSpotlight(state: HomeState, rows: List<HomeRow>): Spotlight 
     else -> Spotlight.Message("片库里还没有内容", "在 Emby 里看点什么，这里就会出现推荐。")
 }
 
-/**
- * Landscape art for the menu or when backdrops are hidden: an episode's own still first (it shows which
- * episode), then TMDb's art when switched on, then Emby's thumb or backdrop.
- */
+/** The detail menu can show the actual episode still. */
 private fun wideArtUrl(item: EmbyItem, widthPx: Int, actions: HomeActions): String? {
-    if (!usesTmdbCardArt(item)) return actions.thumbUrl(item, widthPx)
+    if (item.isEpisode && item.imageTags["Primary"] != null) return actions.thumbUrl(item, widthPx)
     return TmdbArt.url(item, widthPx) ?: actions.thumbUrl(item, widthPx)
 }
 
-/** Only the 接着看 row shares the screen with the hero at the same aspect ratio. */
-internal fun continueArtUrl(item: EmbyItem, widthPx: Int, heightPx: Int, actions: HomeActions): String? {
-    if (!usesTmdbCardArt(item)) return actions.thumbUrl(item, widthPx)
-    TmdbArt.cardUrl(item, widthPx)?.let { return it }
-
-    // Emby's thumbUrl can be an alias of Backdrop/0. Compare at equal widths.
-    val thumb = actions.thumbUrl(item, widthPx)
-    val backdrop = actions.backdropUrl(item, widthPx)
-    val hero = TmdbArt.url(item, widthPx)
-    if (thumb != null && thumb != backdrop && (hero != null || backdrop != null)) return thumb
-    // null lets WideCard frame the poster on its own colours. Reuse the
-    // only still as a last resort when even a poster is unavailable.
-    if (actions.posterUrl(item, heightPx) != null) return null
-    return thumb ?: hero
+/** Emby otherwise falls back to the episode's own Primary, usually a frame from the episode. */
+internal fun continuePosterUrl(item: EmbyItem, heightPx: Int, actions: HomeActions): String? {
+    if (item.isEpisode && (item.seriesId.isNullOrBlank() || item.seriesPrimaryImageTag.isNullOrBlank())) return null
+    return actions.posterUrl(item, heightPx)
 }
 
 /** Tells [TmdbArt] a card is on screen, so its art is looked up before the rest. */

@@ -222,12 +222,8 @@ internal fun bakeBackdrop(src: Bitmap, target: BackdropSize, colorField: Boolean
     return out
 }
 
-/**
- * A landscape tile made from a portrait poster, for titles that have no landscape still:
- * the poster's colours, blurred, fill the frame, and the poster itself stands sharp in the
- * middle at full height with a soft shadow either side.
- */
-internal fun bakePosterStill(poster: Bitmap, w: Int, h: Int): Bitmap {
+/** Reserve a 2:3 column for a poster beside the title. The menu keeps its centred poster. */
+internal fun bakePosterStill(poster: Bitmap, w: Int, h: Int, besideTitle: Boolean): Bitmap {
     val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(out)
     val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
@@ -235,9 +231,13 @@ internal fun bakePosterStill(poster: Bitmap, w: Int, h: Int): Bitmap {
     canvas.drawBitmap(field, null, Rect(0, 0, w, h), paint)
     field.recycle()
     // Dark enough that the poster, not its echo, is what you look at.
-    canvas.drawColor(0x73000000)
-    val pw = (h * poster.width / poster.height.toFloat()).roundToInt().coerceIn(1, w)
-    val left = (w - pw) / 2
+    canvas.drawColor(if (besideTitle) 0x99000000.toInt() else 0x73000000)
+    val slot = if (besideTitle) (h * 2 / 3).coerceIn(1, w) else w
+    val scale = minOf(slot.toFloat() / poster.width, h.toFloat() / poster.height)
+    val pw = (poster.width * scale).roundToInt().coerceIn(1, slot)
+    val ph = (poster.height * scale).roundToInt().coerceIn(1, h)
+    val left = (slot - pw) / 2
+    val top = (h - ph) / 2
     val right = left + pw
     val shadow = h * 0.12f
     val shade = Paint(Paint.DITHER_FLAG)
@@ -245,19 +245,20 @@ internal fun bakePosterStill(poster: Bitmap, w: Int, h: Int): Bitmap {
     canvas.drawRect(left - shadow, 0f, left.toFloat(), h.toFloat(), shade)
     shade.shader = LinearGradient(right.toFloat(), 0f, right + shadow, 0f, 0x73000000, 0x00000000, Shader.TileMode.CLAMP)
     canvas.drawRect(right.toFloat(), 0f, right + shadow, h.toFloat(), shade)
-    canvas.drawBitmap(poster, null, Rect(left, 0, right, h), paint)
+    canvas.drawBitmap(poster, null, Rect(left, top, right, top + ph), paint)
     return out
 }
 
 /** Builds a [bakePosterStill] tile of [width]x[height] px off the main thread; Coil caches it. */
-internal class PosterStillTransformation(private val width: Int, private val height: Int) : Transformation {
-    override val cacheKey: String = "poster-still-1-${width}x$height"
+internal data class PosterStillTransformation(
+    private val width: Int,
+    private val height: Int,
+    private val besideTitle: Boolean,
+) : Transformation {
+    override val cacheKey: String = "poster-still-2-${width}x$height-$besideTitle"
 
-    override suspend fun transform(input: Bitmap, size: CoilSize): Bitmap = bakePosterStill(input, width, height).toHardware()
-
-    override fun equals(other: Any?): Boolean = other is PosterStillTransformation && other.width == width && other.height == height
-
-    override fun hashCode(): Int = 31 * width + height
+    override suspend fun transform(input: Bitmap, size: CoilSize): Bitmap =
+        bakePosterStill(input, width, height, besideTitle).toHardware()
 }
 
 private fun drawScrims(canvas: Canvas, w: Float, h: Float) {
