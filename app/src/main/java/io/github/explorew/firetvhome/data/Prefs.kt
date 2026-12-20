@@ -97,6 +97,11 @@ class Prefs(context: Context) {
         get() = sp.getString("premieres_json", null)
         set(value) = sp.edit().putString("premieres_json", value).apply()
 
+    // Test build only. Store the completion bit, never titles or votes.
+    var voteSampleTaken: Boolean
+        get() = sp.getBoolean("vote_sample_taken", false)
+        set(value) = sp.edit().putBoolean("vote_sample_taken", value).apply()
+
     var recommendationsTime: Long
         get() = sp.getLong("rec_time", 0L)
         set(value) = sp.edit().putLong("rec_time", value).apply()

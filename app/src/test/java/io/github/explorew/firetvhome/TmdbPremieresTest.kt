@@ -31,6 +31,36 @@ class TmdbPremieresTest {
         premiereDate = aired, locationType = "FileSystem", userData = UserData(),
     )
 
+    @Test fun histogramCountsBoundariesOnceAndNeverLeaksNamesOrIds() = runBlocking {
+        val counts = listOf(0, 24, 25, 99, 100, 199, 200, 299, 300, 499, 500, 999,
+            1000, 1999, 2000, 4999, 5000, 9999, 10000, 54321)
+        val sample = counts.indices.map { show(it + 1) }
+        val ranking = TmdbPremieres({ _, _, _ -> emptyList() }, { emptyList() },
+            { id -> SeriesVotes(id, 7.9, counts[id.toInt() - 1]) })
+        ranking.fill(sample)
+        val rows = sample.mapIndexed { i, entry -> entry to (i % 2 + 1) } +
+            listOf(null to 1, show(65) to 2, sample.first() to 1)
+        assertEquals("total=23 missing=2 duplicates=1 first=1,1,1,1,1,1,1,1,1,1 returning=1,1,1,1,1,1,1,1,1,1",
+            ranking.histogram(rows))
+    }
+
+    @Test fun testBuildSamplesCachedRowAndOnlyCountsPlayableCandidates() = runBlocking {
+        val shows = (1..40).map { show(it, 8.0) }
+        val old = listOf(first("local-1", 1), first("local-2", 3))
+        val ranking = TmdbPremieres(
+            { _, _, page -> (1..20).map { SeriesVotes((page - 1) * 20L + it, 8.0, 500) } },
+            { shows }, { error("already fetched") }, old.mapNotNull { it.seriesId }.toSet())
+        var calls = 0
+        val result = Premieres.select(now, emptySet(), { _, _, _ -> emptyList() }, { emptyList() },
+            { id, number -> if (++calls == 3) emptyList() else listOf(first(id, number)) }, ranking, old)
+        assertTrue(result.items.isEmpty())
+        assertEquals(32, result.checked)
+        assertTrue(result.stats.contains("screen total=2 missing=0 duplicates=0 first=0,0,0,0,0,1,0,0,0,0 returning=0,0,0,0,0,1,0,0,0,0"))
+        assertTrue(result.stats.contains("pool total=40"))
+        assertTrue(result.stats.contains("verified total=31"))
+        assertFalse(result.stats.contains("local-"))
+    }
+
     @Test fun tinySamplesAndHeatCannotBypassGates() {
         val rank = TmdbPremieres::rank
         val best = SeriesVotes(1, 8.2, 1400)

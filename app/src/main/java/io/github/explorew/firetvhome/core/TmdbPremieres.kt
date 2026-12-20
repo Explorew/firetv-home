@@ -51,6 +51,32 @@ class TmdbPremieres(
     private fun votes(show: EmbyItem) = ratings[id(show)]
     fun score(show: EmbyItem): Double? = votes(show)?.let(::rank)
 
+    /** Test build only. Reduce a whole set of shows to two anonymous histograms.
+     * The first copy of a series wins, just as in the home row. Missing is not zero. */
+    fun histogram(rows: List<Pair<EmbyItem?, Int?>>): String {
+        val bounds = listOf(0, 25, 100, 200, 300, 500, 1000, 2000, 5000, 10000)
+        val first = IntArray(bounds.size)
+        val returning = IntArray(bounds.size)
+        val seen = mutableSetOf<Long>()
+        var missing = 0
+        var duplicates = 0
+        for ((series, season) in rows) {
+            val vote = series?.let(::votes)
+            if (season == null || season < 1 || vote == null || vote.count < 0) {
+                missing++
+                continue
+            }
+            if (!seen.add(vote.id)) {
+                duplicates++
+                continue
+            }
+            val group = if (season == 1) first else returning
+            group[bounds.indexOfLast { it <= vote.count }]++
+        }
+        return "total=${rows.size} missing=$missing duplicates=$duplicates " +
+            "first=${first.joinToString(",")} returning=${returning.joinToString(",")}"
+    }
+
     /** Anonymous comparison with the previous cached row. No IDs, names or per-title values. */
     fun summary(byId: Map<String, EmbyItem>, picks: List<EmbyItem>): String {
         val old = previous.mapNotNull(byId::get)

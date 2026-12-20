@@ -286,8 +286,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun schedulePremieres() {
         if (!resumed || !onHome || !prefs.isLoggedIn || _state.value.loadingRows || !rowsReady ||
-            premieresJob?.isActive == true || SystemClock.elapsedRealtime() < nextPremieresAttempt ||
-            !Premieres.due(prepared, System.currentTimeMillis(), tmdbConfig.enabled)) return
+            premieresJob?.isActive == true || SystemClock.elapsedRealtime() < nextPremieresAttempt) return
+        val due = Premieres.due(prepared, System.currentTimeMillis(), tmdbConfig.enabled)
+        val sample = !due && tmdbConfig.enabled && !prefs.voteSampleTaken
+        if (!due && !sample) return
         val session = prefs.embyToken
         premieresJob = viewModelScope.launch {
             delay(2500)
@@ -297,7 +299,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             nextPremieresAttempt = start + 60_000L
             val hidden = Premieres.hidden(_state.value.rows, prefs.dismissedIds)
             val useTmdb = tmdbConfig.enabled
-            val previous = prepared?.takeUnless { it.tmdbRanked }?.items?.mapNotNull { it.seriesId }?.toSet().orEmpty()
+            val auditRow = if (sample) {
+                if (!useTmdb) return@launch
+                _state.value.rows.firstOrNull { it.kind == RowKind.PREMIERES }
+                    ?.items?.takeIf { it.isNotEmpty() } ?: return@launch
+            } else null
+            val previous = (auditRow ?: prepared?.takeUnless { it.tmdbRanked }?.items)
+                ?.mapNotNull { it.seriesId }?.toSet().orEmpty()
             val result = attempt {
                 kotlinx.coroutines.withTimeoutOrNull(45_000L) {
                     withContext(Dispatchers.IO) {
@@ -321,8 +329,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                             System.currentTimeMillis(), hidden,
                             recent = { type, from, until -> ready(); emby.recentPremieres(type, from, until) },
                             parents = { ids -> ready(); emby.itemsByIds(ids) },
-                            opening = { id, season -> ready(); emby.seasonOpening(id, season) },
+                            opening = { id, season ->
+                                if (sample) delay(100)
+                                ready()
+                                emby.seasonOpening(id, season)
+                            },
                             tmdb = ranking,
+                            auditRow = auditRow,
                         )
                     }
                 } ?: error("timeout")
@@ -333,6 +346,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             if (session != prefs.embyToken || useTmdb != tmdbConfig.enabled) return@launch
+            if (sample) {
+                android.util.Log.i("PremiereStats", "voteSample checked=${result.checked} ${result.stats}")
+                prefs.voteSampleTaken = true
+                return@launch
+            }
             val now = System.currentTimeMillis()
             val blocked = prefs.dismissedIds.toSet()
             val picks = result.items.filterNot { it.id in blocked || it.seriesId in blocked }

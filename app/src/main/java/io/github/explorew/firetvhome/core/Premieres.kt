@@ -39,7 +39,9 @@ object Premieres {
         parents: suspend (List<String>) -> List<EmbyItem>,
         opening: suspend (String, Int) -> List<EmbyItem>,
         tmdb: TmdbPremieres? = null,
+        auditRow: List<EmbyItem>? = null,
     ): Selection {
+        if (auditRow != null) requireNotNull(tmdb)
         val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
             isLenient = false
@@ -99,15 +101,18 @@ object Premieres {
             score?.let { candidate.copy(score = it) }
         }.sortedWith(compareByDescending<Candidate> { it.score }.thenByDescending { it.season.aired })
         val (recentPicks, older) = ranked.partition { today - it.season.aired < 90 }
+        // Only the one-shot audit walks beyond the normal 8 picks. Reuse exactly
+        // the regular episode checks without persisting or displaying the results.
+        val limit = if (auditRow == null) MAX_CHECKS else 32
         val picks = mutableListOf<EmbyItem>()
         val seen = mutableSetOf<String>()
         var checks = 0
-        for ((season, show) in mix(recentPicks) + mix(older)) {
+        for ((season, show) in mix(recentPicks, limit) + mix(older, limit)) {
             val keys = listOf("Imdb", "Tmdb", "Tvdb").mapNotNull { key ->
                 providerId(show.providerIds, key)?.let { "$key:$it" }
             }
             if (keys.any { it in seen }) continue
-            if (checks >= MAX_CHECKS || picks.size >= SIZE) break
+            if (checks >= limit || (auditRow == null && picks.size >= SIZE)) break
             checks++
             val first = opening(show.id, season.number).firstOrNull {
                 it.isEpisode && it.seriesId == show.id && it.seasonNumber == season.number &&
@@ -124,6 +129,14 @@ object Premieres {
                 year = fmt.format(Date(day * DAY)).take(4).toInt(),
                 overview = first.overview?.takeUnless { it.isBlank() } ?: show.overview,
             )
+        }
+        if (auditRow != null && tmdb != null) {
+            fun measured(items: List<EmbyItem>) =
+                tmdb.histogram(items.map { byId[it.seriesId] to it.seasonNumber })
+            val stats = "screen ${measured(auditRow)} " +
+                "pool ${tmdb.histogram(ranked.map { it.show to it.season.number })} " +
+                "verified ${measured(picks)}"
+            return Selection(emptyList(), ranked.size, checks, stats)
         }
         return Selection(picks, ranked.size, checks, tmdb?.summary(byId, picks) ?: "source=emby")
     }
