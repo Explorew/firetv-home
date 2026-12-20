@@ -30,6 +30,11 @@ class MainActivity : ComponentActivity() {
 
     // Explicit ADB diagnostics only. No titles, provider IDs, user data or routine log output.
     override fun dump(prefix: String, fd: FileDescriptor?, writer: PrintWriter, args: Array<String>?) {
+        if (args?.contains("--player-trial") == true) {
+            val command = args.drop(args.indexOf("--player-trial") + 1)
+            writer.println(prefix + "trial " + vm.emby.trial.run(command))
+            return
+        }
         if (args?.contains("--detail-sources") == true) {
             writer.println(prefix + vm.discovery.detailSources())
             return
