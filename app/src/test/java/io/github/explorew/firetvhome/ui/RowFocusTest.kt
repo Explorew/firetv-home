@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +36,9 @@ class RowFocusTest {
     @Test fun verticalArrowsIgnoreTheRowsPreviousColumn() =
         moveAcrossRows(topWidth = 44, topColumn = 3, bottomCount = 4, down = 3, up = 2)
 
+    @Test fun verticalArrowsCanReturnToEachRowsPreviousCard() =
+        moveAcrossRows(topWidth = 44, topColumn = 3, bottomCount = 4, down = 0, up = 3, rememberRow = true)
+
     @Test fun wideCardsUseTheNearestCenterInsteadOfTheSameIndex() =
         moveAcrossRows(topWidth = 88, topColumn = 1, bottomCount = 4, down = 2, up = 0)
 
@@ -52,6 +56,7 @@ class RowFocusTest {
         up: Int,
         topFirst: Int = 0,
         bottomFirst: Int = 0,
+        rememberRow: Boolean = false,
     ) {
         val entry = FocusRequester()
         val start = FocusRequester()
@@ -59,7 +64,7 @@ class RowFocusTest {
         val view = ComposeView(paparazzi.context)
         view.setContent {
             val manager = LocalFocusManager.current
-            FireTvHomeTheme {
+            CompositionLocalProvider(LocalRememberRowFocus provides rememberRow) {
                 Column {
                     CardRow("上行", null, 8.dp, state = rememberLazyListState(topFirst)) {
                         items(if (topFirst > 0) 20 else topColumn + 1) { i ->
@@ -91,7 +96,8 @@ class RowFocusTest {
             }
         }
         paparazzi.gif(view, end = 450, fps = 20)
-        assertEquals(listOf("bottom$bottomFirst", "top$topColumn", "bottom$down", "bottom${down - 1}", "top$up"), order)
+        val left = if (down > 0) "bottom${down - 1}" else null
+        assertEquals(listOfNotNull("bottom$bottomFirst", "top$topColumn", "bottom$down", left, "top$up"), order)
     }
 
     // Enter on the second card, move to another row and come back via the first

@@ -74,6 +74,10 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("show_backdrops", true)
         set(value) = sp.edit().putBoolean("show_backdrops", value).apply()
 
+    var rememberRowFocus: Boolean
+        get() = sp.getBoolean("remember_row_focus", false)
+        set(value) = sp.edit().putBoolean("remember_row_focus", value).apply()
+
     /** Last few search terms, newest first. Stored with a separator that can't be typed. */
     var recentSearches: List<String>
         get() = sp.getString("recent_searches", "").orEmpty().split('\u0001').filter { it.isNotBlank() }

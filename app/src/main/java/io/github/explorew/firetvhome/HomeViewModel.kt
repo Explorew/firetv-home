@@ -62,6 +62,7 @@ data class HomeState(
     val apps: List<AppEntry> = emptyList(),
     val appsLoaded: Boolean = false,
     val showBackdrops: Boolean = true,
+    val rememberRowFocus: Boolean = false,
     val update: UpdateInfo? = null,
     val updateProgress: Float? = null,
     val updateMessage: String? = null,
@@ -83,6 +84,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             serverLabel = prefs.embyServer?.let(::hostOf),
             rows = if (prefs.isLoggedIn) loadCachedRows() else emptyList(),
             showBackdrops = prefs.showBackdrops,
+            rememberRowFocus = prefs.rememberRowFocus,
         ),
     )
     val state: StateFlow<HomeState> = _state.asStateFlow()
@@ -359,6 +361,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun setShowBackdrops(show: Boolean) {
         prefs.showBackdrops = show
         _state.update { it.copy(showBackdrops = show) }
+    }
+
+    fun setRememberRowFocus(on: Boolean) {
+        prefs.rememberRowFocus = on
+        _state.update { it.copy(rememberRowFocus = on) }
     }
 
     // ---- updates ----------------------------------------------------------------------

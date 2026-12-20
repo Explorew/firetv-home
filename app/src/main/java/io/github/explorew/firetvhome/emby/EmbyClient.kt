@@ -347,11 +347,12 @@ class EmbyClient(
 
     fun backdropUrl(item: EmbyItem, widthPx: Int): String? {
         val server = prefs.embyServer ?: return null
+        val quality = if (widthPx >= 1280) 90 else 75
         return when {
             item.backdropImageTags.isNotEmpty() ->
-                "$server/emby/Items/${item.id}/Images/Backdrop/0?maxWidth=$widthPx&quality=75&tag=${item.backdropImageTags[0]}"
+                "$server/emby/Items/${item.id}/Images/Backdrop/0?maxWidth=$widthPx&quality=$quality&tag=${item.backdropImageTags[0]}"
             item.parentBackdropItemId != null && item.parentBackdropImageTags.isNotEmpty() ->
-                "$server/emby/Items/${item.parentBackdropItemId}/Images/Backdrop/0?maxWidth=$widthPx&quality=75" +
+                "$server/emby/Items/${item.parentBackdropItemId}/Images/Backdrop/0?maxWidth=$widthPx&quality=$quality" +
                     "&tag=${item.parentBackdropImageTags[0]}"
             else -> null
         }

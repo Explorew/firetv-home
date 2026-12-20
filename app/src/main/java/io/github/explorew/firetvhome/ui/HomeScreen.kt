@@ -59,6 +59,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -280,7 +281,10 @@ fun HomeScreen(
         }
     }
 
-    CompositionLocalProvider(LocalFocusMemory provides focusMemory) {
+    CompositionLocalProvider(
+        LocalFocusMemory provides focusMemory,
+        LocalRememberRowFocus provides state.rememberRowFocus,
+    ) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -290,7 +294,10 @@ fun HomeScreen(
                 },
         ) {
             val showBackdrops = state.showBackdrops
-            BackdropLayer(source = { backdropFor(spot.settled, showBackdrops, actions) })
+            BackdropLayer(sources = { size ->
+                val item = (spot.settled as? Spotlight.Media)?.item
+                if (showBackdrops && item != null) backdropSources(item, size, actions) else emptyList()
+            })
 
             Box(
                 Modifier
@@ -603,6 +610,8 @@ private fun formatRuntime(minutes: Int): String = when {
 
 // ---- rows -----------------------------------------------------------------------------------
 
+internal val LocalRememberRowFocus = staticCompositionLocalOf { false }
+
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun CardRow(
@@ -616,6 +625,7 @@ internal fun CardRow(
     // Compose 1.7's focusRestorer pins a lazy item and can release it twice when a
     // row refreshes off focus. Save only the keyed child's identity, not its handle.
     val rowFocus = remember { FocusRequester() }
+    val rememberRowFocus = LocalRememberRowFocus.current
     Column(modifier.fillMaxWidth()) {
         RowHeader(title, subtitle, Modifier.padding(start = Edge, end = Edge, bottom = 2.dp))
         CompositionLocalProvider(LocalBringIntoViewSpec provides rememberEdgeScrollSpec(lead = Edge, trail = RowTrail)) {
@@ -630,11 +640,11 @@ internal fun CardRow(
                             FocusRequester.Default
                         }
                         enter = { direction ->
-                            // Vertical D-pad moves follow visible geometry, even across rows
-                            // with different card widths or independent scroll positions.
+                            // Only vertical moves change with the preference. Returning from
+                            // menus should always restore the previously focused card.
+                            val vertical = direction == FocusDirection.Up || direction == FocusDirection.Down
                             when {
-                                direction == FocusDirection.Up || direction == FocusDirection.Down ->
-                                    FocusRequester.Default
+                                vertical && !rememberRowFocus -> FocusRequester.Default
                                 rowFocus.restoreFocusedChild() -> FocusRequester.Cancel
                                 else -> FocusRequester.Default
                             }
@@ -1079,13 +1089,25 @@ private fun TrackOnScreen(item: EmbyItem, probe: Boolean) {
     }
 }
 
-private fun backdropFor(spotlight: Spotlight, show: Boolean, actions: HomeActions): BackdropSource? {
-    if (!show) return null
-    val item = (spotlight as? Spotlight.Media)?.item ?: return null
-    // Read inside the backdrop's snapshotFlow: TMDb art found later fades in by itself.
-    TmdbArt.url(item, BACKDROP_WIDTH_PX)?.let { return BackdropSource(it, colorField = false) }
-    actions.backdropUrl(item, BACKDROP_WIDTH_PX)?.let { return BackdropSource(it, colorField = false) }
-    return actions.posterUrl(item, FIELD_POSTER_HEIGHT_PX)?.let { BackdropSource(it, colorField = true) }
+// Read inside the backdrop's snapshotFlow: TMDb art found later fades in by itself.
+// Only URL construction is eager. A successful load skips all remaining requests.
+internal fun backdropSources(
+    item: EmbyItem,
+    size: BackdropSize,
+    actions: HomeActions,
+    tmdb: (EmbyItem, Int) -> String? = TmdbArt::url,
+): List<BackdropSource> = buildList {
+    val hd = BackdropSize.HD
+    val regular = tmdb(item, hd.width)
+    if (size != hd) {
+        tmdb(item, size.width)?.takeIf { it != regular }?.let { add(BackdropSource(it, size)) }
+    }
+    regular?.let { add(BackdropSource(it, size)) }
+    val backdrop = actions.backdropUrl(item, size.width)
+    backdrop?.let { add(BackdropSource(it, size)) }
+    // Emby may only have an episode still or a Thumb. thumbUrl can alias the backdrop.
+    actions.thumbUrl(item, size.width)?.takeIf { it != backdrop }?.let { add(BackdropSource(it, size)) }
+    actions.posterUrl(item, FIELD_POSTER_HEIGHT_PX)?.let { add(BackdropSource(it, hd, colorField = true)) }
 }
 
 private fun previewMenu(key: String?, state: HomeState, rows: List<HomeRow>): MenuTarget? {

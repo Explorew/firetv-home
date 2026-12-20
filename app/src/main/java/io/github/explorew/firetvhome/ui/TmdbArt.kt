@@ -107,11 +107,14 @@ object TmdbArt {
     /** Newest first. */
     val log: SnapshotStateList<String> = mutableStateListOf()
 
-    /** Library id (an episode's show) → TMDb file path, e.g. "/kqjL17yufvn9OVLyXYpvtyrFfak.jpg". */
-    val found: SnapshotStateMap<String, String> = mutableStateMapOf()
+    /** Library id (an episode's show) → available backdrop and its original width. */
+    val found: SnapshotStateMap<String, ArtEntry> = mutableStateMapOf()
 
     /** TMDb's art for [item] at [widthPx], or null to use Emby's. */
-    fun url(item: EmbyItem, widthPx: Int): String? = found[artKey(item)]?.let { tmdbImageUrl(it, widthPx) }
+    fun url(item: EmbyItem, widthPx: Int): String? {
+        val entry = found[artKey(item)] ?: return null
+        return tmdbImageUrl(entry.path ?: return null, widthPx, entry.sourceWidth)
+    }
 
     /** Looks up a show's library entry (its TMDb id) for episodes. Set by the home screen. */
     @Volatile
@@ -257,7 +260,7 @@ object TmdbArt {
         }
         val now = System.currentTimeMillis()
         val stored = prefs(context).all
-        val show = HashMap<String, String>()
+        val show = HashMap<String, ArtEntry>()
         var stale = 0
         synchronized(lock) {
             reset()
@@ -266,11 +269,11 @@ object TmdbArt {
             for ((k, entry) in entries) {
                 when (cacheUse(entry, now)) {
                     CacheUse.SHOW -> {
-                        show[k] = entry.path!!
+                        show[k] = entry
                         settled += k
                     }
                     CacheUse.SHOW_AND_REFRESH -> {
-                        show[k] = entry.path!!
+                        show[k] = entry
                         stale++
                     }
                     CacheUse.SKIP -> settled += k
@@ -462,7 +465,7 @@ object TmdbArt {
     // ---- one lookup -----------------------------------------------------------------------------
 
     private sealed interface Outcome {
-        data class Found(val ref: TmdbRef, val path: String, val candidates: Int) : Outcome
+        data class Found(val ref: TmdbRef, val path: String, val width: Int, val candidates: Int) : Outcome
 
         data class NoArt(val ref: TmdbRef) : Outcome
 
@@ -510,9 +513,10 @@ object TmdbArt {
             if (e.failure == TmdbException.Failure.NOT_FOUND) return Outcome.Unmatched("TMDb 上已经没有 $ref")
             throw e
         }
-        val path = pickBackdrop(images) ?: return Outcome.NoArt(ref)
+        val image = pickBackdrop(images) ?: return Outcome.NoArt(ref)
+        val path = image.path ?: return Outcome.NoArt(ref)
         if (job.probe && !job.refresh && !probe(path)) return Outcome.Retry("图片下载失败")
-        return Outcome.Found(ref, path, images.size)
+        return Outcome.Found(ref, path, image.width, images.size)
     }
 
     /** Which TMDb title this is: Emby's TMDb id, else IMDb/TVDB through /find, else a careful search. */
@@ -580,13 +584,14 @@ object TmdbArt {
         if (!current) return
         when (outcome) {
             is Outcome.Found -> {
-                keep(job.key, ArtEntry.found(now, outcome.ref, outcome.path))
+                val entry = ArtEntry.found(now, outcome.ref, outcome.path, outcome.width)
+                keep(job.key, entry)
                 synchronized(lock) { pauseMs = FIRST_PAUSE_MS }
                 count(ms) { it.copy(found = it.found + 1) }
                 if (job.refresh) {
                     note("《$title》在后台更新了 TMDb 的图（${outcome.ref}），下次启动换上，${ms}ms")
                 } else {
-                    withContext(Dispatchers.Main) { found[job.key] = outcome.path }
+                    withContext(Dispatchers.Main) { found[job.key] = entry }
                     note("《$title》用 TMDb 的图（${outcome.ref}，${outcome.candidates} 张里挑的），${ms}ms")
                 }
             }

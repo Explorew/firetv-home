@@ -65,9 +65,9 @@ class ArtRulesTest {
     @Test
     fun prefersTextlessThenChineseThenEnglish() {
         val images = listOf(image("/en.jpg", "en"), image("/zh.jpg", "zh"), image("/none.jpg", null), image("/ja.jpg", "ja"))
-        assertEquals("/none.jpg", pickBackdrop(images))
-        assertEquals("/zh.jpg", pickBackdrop(images.filter { it.path != "/none.jpg" }))
-        assertEquals("/none.jpg", pickBackdrop(listOf(image("/en.jpg", "en"), image("/none.jpg", "xx"))))
+        assertEquals("/none.jpg", pickBackdrop(images)?.path)
+        assertEquals("/zh.jpg", pickBackdrop(images.filter { it.path != "/none.jpg" })?.path)
+        assertEquals("/none.jpg", pickBackdrop(listOf(image("/en.jpg", "en"), image("/none.jpg", "xx")))?.path)
     }
 
     @Test
@@ -77,7 +77,31 @@ class ArtRulesTest {
             image("/big.jpg", width = 3840, height = 2160, votes = 5.0),
             image("/better.jpg", width = 1920, height = 1080, votes = 6.0),
         )
-        assertEquals("/better.jpg", pickBackdrop(images))
+        assertEquals("/better.jpg", pickBackdrop(images)?.path)
+    }
+
+    @Test
+    fun prefersUsableFullHdWithoutSacrificingTextlessArt() {
+        val hd = image("/hd.jpg", width = 1280, height = 720, votes = 9.0)
+        val uhd = image("/uhd.jpg", width = 3840, height = 2160, votes = 10.0)
+        val full = image("/full.jpg", votes = 8.0)
+        assertEquals(full, pickBackdrop(listOf(hd, uhd, full)))
+        assertEquals(hd, pickBackdrop(listOf(hd, full.copy(language = "zh"))))
+    }
+
+    @Test
+    fun originalsAreBoundedAndOnlyForLargeSurfaces() {
+        assertEquals("original", tmdbSize(1920, 1920))
+        assertEquals("original", tmdbSize(1920, 2560))
+        assertEquals("w1280", tmdbSize(1920, 3840))
+        assertEquals("w1280", tmdbSize(1920, 1280))
+        assertEquals("w1280", tmdbSize(1280, 1920))
+        assertEquals("w780", tmdbSize(448, 1920))
+        val legacy = ArtEntry.decode("F|1|movie:1|/f.jpg")!!
+        assertEquals(0, legacy.sourceWidth)
+        val updated = legacy.copy(sourceWidth = 1920)
+        assertEquals(updated, ArtEntry.decode(updated.encode()))
+        assertEquals(legacy, ArtEntry.decode(legacy.encode() + "|invalid"))
     }
 
     @Test

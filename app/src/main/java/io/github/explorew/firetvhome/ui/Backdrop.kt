@@ -1,5 +1,6 @@
 package io.github.explorew.firetvhome.ui
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -29,18 +30,23 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import coil.size.Precision
+import coil.size.Scale
 import coil.transform.Transformation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
@@ -50,12 +56,16 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import coil.size.Size as CoilSize
 
-/** What the full-screen background shows: a backdrop still, or a poster melted into a colour field. */
-@Immutable
-internal data class BackdropSource(val url: String, val colorField: Boolean)
+internal enum class BackdropSize(val width: Int, val height: Int) {
+    HD(1280, 720), FULL_HD(1920, 1080),
+}
 
-internal const val BACKDROP_WIDTH_PX = 1280
-internal const val BACKDROP_HEIGHT_PX = 720
+/** The actual app surface can be much smaller than the panel. Keep two frames affordable. */
+internal fun backdropSize(surface: IntSize, lowRam: Boolean): BackdropSize =
+    if (!lowRam && surface.width > 1280 && surface.height > 720) BackdropSize.FULL_HD else BackdropSize.HD
+
+@Immutable
+internal data class BackdropSource(val url: String, val size: BackdropSize, val colorField: Boolean = false)
 
 /** A poster this small is plenty for a blurred colour field, and costs nothing to decode. */
 internal const val FIELD_POSTER_HEIGHT_PX = 60
@@ -75,31 +85,34 @@ private class BackdropFrames(initial: ImageBitmap?) {
  * the new picture is fully decoded, then fades it in over the old one: two bitmap draws for
  * [Motion.BACKDROP_MS], never a dip to black and never a blank frame.
  *
- * [source] is read only here, so a new backdrop never recomposes the screen around it.
+ * [sources] is read only here, so a new backdrop never recomposes the screen around it.
  */
 @Composable
-internal fun BackdropLayer(source: () -> BackdropSource?, modifier: Modifier = Modifier) {
+internal fun BackdropLayer(sources: (BackdropSize) -> List<BackdropSource>, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val previews = LocalPreviewImages.current
+    val lowRam = remember(context) {
+        previews == null && context.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true
+    }
+    var target by remember { mutableStateOf<BackdropSize?>(null) }
     val frames = remember {
-        val first = Snapshot.withoutReadObservation(source)
-        val preview = first?.let { s -> previews?.get(s.url)?.let { bakePreview(it, s.colorField) } }
+        val preview = if (previews == null) null else Snapshot.withoutReadObservation {
+            sources(BackdropSize.FULL_HD).firstNotNullOfOrNull { s ->
+                previews[s.url]?.let { bakeBackdrop(it.asAndroidBitmap(), s.size, s.colorField).asImageBitmap() }
+            }
+        }
         BackdropFrames(preview)
     }
-    val currentSource by rememberUpdatedState(source)
+    val currentSources by rememberUpdatedState(sources)
     if (previews == null) {
         LaunchedEffect(frames) {
             val ready = Channel<ImageBitmap?>(Channel.CONFLATED)
             launch {
-                snapshotFlow { currentSource() }
+                snapshotFlow { target?.let(currentSources).orEmpty() }
                     .distinctUntilChanged()
-                    .collectLatest { s ->
-                        if (s == null) {
-                            ready.send(null)
-                        } else {
-                            // A failed load keeps whatever is showing.
-                            loadBackdrop(context, s)?.let { ready.send(it) }
-                        }
+                    .collectLatest { candidates ->
+                        // A missing still must not leave the previous movie behind the new title.
+                        ready.send(candidates.firstNotNullOfOrNull { loadBackdrop(context, it) })
                     }
             }
             for (next in ready) {
@@ -115,19 +128,22 @@ internal fun BackdropLayer(source: () -> BackdropSource?, modifier: Modifier = M
     Spacer(
         modifier
             .fillMaxSize()
+            .onSizeChanged { target = backdropSize(it, lowRam) }
             .drawBehind {
                 val t = frames.fade.value
                 val front = frames.front
                 val back = frames.back
-                if (front == null) {
+                // Black margins cost no texture storage or upload.
+                val bottom = (size.height * VISIBLE_FRACTION).roundToInt()
+                val left = (size.width * ART_INSET).roundToInt()
+                if (front == null || (t < 1f && back == null)) {
                     drawRect(Color.Black)
-                    if (back != null && t < 1f) drawFull(back, 1f - t)
                 } else {
-                    if (t < 1f) {
-                        if (back != null) drawFull(back, 1f) else drawRect(Color.Black)
-                    }
-                    drawFull(front, t)
+                    drawRect(Color.Black, size = Size(left.toFloat(), bottom.toFloat()))
+                    drawRect(Color.Black, Offset(0f, bottom.toFloat()), Size(size.width, size.height - bottom))
                 }
+                if (back != null && t < 1f) drawStill(back, left, bottom, if (front == null) 1f - t else 1f)
+                if (front != null) drawStill(front, left, bottom, t)
             },
     )
 }
@@ -135,10 +151,11 @@ internal fun BackdropLayer(source: () -> BackdropSource?, modifier: Modifier = M
 private fun sameBitmap(a: ImageBitmap?, b: ImageBitmap?): Boolean =
     if (a == null || b == null) a == null && b == null else a.asAndroidBitmap() === b.asAndroidBitmap()
 
-private fun DrawScope.drawFull(image: ImageBitmap, alpha: Float) {
+private fun DrawScope.drawStill(image: ImageBitmap, left: Int, bottom: Int, alpha: Float) {
     drawImage(
         image = image,
-        dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+        dstOffset = IntOffset(left, 0),
+        dstSize = IntSize(size.width.roundToInt() - left, bottom),
         alpha = alpha.coerceIn(0f, 1f),
         filterQuality = FilterQuality.Low,
     )
@@ -147,38 +164,44 @@ private fun DrawScope.drawFull(image: ImageBitmap, alpha: Float) {
 private suspend fun loadBackdrop(context: Context, source: BackdropSource): ImageBitmap? {
     val builder = ImageRequest.Builder(context)
         .data(source.url)
+        .allowRgb565(false)
+        .scale(Scale.FILL)
         .precision(Precision.INEXACT)
-        .transformations(BackdropTransformation(source.colorField))
-    if (source.colorField) builder.size(CoilSize.ORIGINAL) else builder.size(BACKDROP_WIDTH_PX, BACKDROP_HEIGHT_PX)
+        .transformations(BackdropTransformation(source.size, source.colorField))
+    if (source.colorField) builder.size(40, FIELD_POSTER_HEIGHT_PX) else builder.size(source.size.width, source.size.height)
     val result = context.imageLoader.execute(builder.build()) as? SuccessResult ?: return null
     val bitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return null
     return bitmap.asImageBitmap()
 }
 
 /** Bakes the scrims in (see [bakeBackdrop]); Coil keeps the result in its memory cache. */
-private class BackdropTransformation(private val colorField: Boolean) : Transformation {
-    override val cacheKey: String = if (colorField) "home-field-1" else "home-backdrop-1"
+private data class BackdropTransformation(val target: BackdropSize, val colorField: Boolean) : Transformation {
+    override val cacheKey = "home-backdrop-2-${target.width}-$colorField"
 
-    override suspend fun transform(input: Bitmap, size: CoilSize): Bitmap = bakeBackdrop(input, colorField).toHardware()
-
-    override fun equals(other: Any?): Boolean = other is BackdropTransformation && other.colorField == colorField
-
-    override fun hashCode(): Int = colorField.hashCode()
+    override suspend fun transform(input: Bitmap, size: CoilSize): Bitmap =
+        bakeBackdrop(input, target, colorField).toHardware()
 }
 
-private fun bakePreview(image: ImageBitmap, colorField: Boolean): ImageBitmap =
-    bakeBackdrop(image.asAndroidBitmap(), colorField).asImageBitmap()
+// The bottom gradient reaches opaque black by 64%. Keep the original 16:9 coordinates
+// throughout cropping and shading, and let Canvas clip the fully black margins.
+private const val VISIBLE_FRACTION = 2f / 3f
+private const val ART_INSET = 0.20f
 
 /**
- * Draws [src] at backdrop size (a still: cropped to fill, top aligned; a poster: blurred into
+ * Draws [src] at backdrop size (a still: framed right, a poster: blurred into
  * a soft field of its colours) and paints the home screen's scrims over it, as one opaque
  * bitmap. The scrim geometry is the 1920x1080 design board's, scaled.
  */
-internal fun bakeBackdrop(src: Bitmap, colorField: Boolean): Bitmap {
-    val w = BACKDROP_WIDTH_PX
-    val h = BACKDROP_HEIGHT_PX
-    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+internal fun bakeBackdrop(src: Bitmap, target: BackdropSize, colorField: Boolean): Bitmap {
+    // Preserve all 1280 columns of a w1280 still on a large screen. Avoid
+    // downscaling it to 1024 before the GPU stretches it back out to 1536.
+    val w = if (colorField) BackdropSize.HD.width else
+        (src.width / (1f - ART_INSET)).roundToInt().coerceIn(BackdropSize.HD.width, target.width)
+    val h = (w * 9f / 16f).roundToInt()
+    val left = (w * ART_INSET).roundToInt()
+    val out = Bitmap.createBitmap(w - left, (h * VISIBLE_FRACTION).roundToInt(), Bitmap.Config.ARGB_8888)
     val canvas = Canvas(out)
+    canvas.translate(-left.toFloat(), 0f)
     canvas.drawColor(android.graphics.Color.BLACK)
     val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
     if (colorField) {
@@ -188,7 +211,12 @@ internal fun bakeBackdrop(src: Bitmap, colorField: Boolean): Bitmap {
         // Darker than a still: a colour field should read as light, not as a picture.
         canvas.drawColor(0x70000000)
     } else {
-        canvas.drawBitmap(src, fillRect(src.width, src.height, w, h, topAligned = true), Rect(0, 0, w, h), paint)
+        // A centred subject lands at 60% across and 35% down, clear of the
+        // synopsis and first row. Preserve aspect ratio and most of the headroom.
+        val top = -(h * 0.05f).roundToInt()
+        val frame = Rect(left, top, w, top + (h * (1f - ART_INSET)).roundToInt())
+        val crop = fillRect(src.width, src.height, frame.width(), frame.height(), topAligned = true)
+        canvas.drawBitmap(src, crop, frame, paint)
     }
     drawScrims(canvas, w.toFloat(), h.toFloat())
     return out
@@ -239,16 +267,16 @@ private fun drawScrims(canvas: Canvas, w: Float, h: Float) {
     // Left: the title and synopsis sit here.
     paint.shader = LinearGradient(
         0f, 0f, w, 0f,
-        intArrayOf(black(0.88f), black(0.66f), black(0.16f), black(0f)),
-        floatArrayOf(0f, 0.30f, 0.56f, 0.72f),
+        intArrayOf(black(1f), black(0.82f), black(0.57f), black(0.08f), black(0f)),
+        floatArrayOf(ART_INSET, 0.31f, 0.41f, 0.56f, 0.66f),
         Shader.TileMode.CLAMP,
     )
     canvas.drawRect(0f, 0f, w, h, paint)
     // Bottom: the rows stand on black.
     paint.shader = LinearGradient(
         0f, 0f, 0f, h,
-        intArrayOf(black(0f), black(0.62f), black(1f), black(1f)),
-        floatArrayOf(0.36f, 0.52f, 0.64f, 1f),
+        intArrayOf(black(0f), black(0.10f), black(0.42f), black(0.90f), black(1f)),
+        floatArrayOf(0.39f, 0.45f, 0.52f, 0.61f, 0.64f),
         Shader.TileMode.CLAMP,
     )
     canvas.drawRect(0f, 0f, w, h, paint)
@@ -256,7 +284,7 @@ private fun drawScrims(canvas: Canvas, w: Float, h: Float) {
     val corner = RadialGradient(0f, 0f, 1f, intArrayOf(black(0.6f), black(0f)), floatArrayOf(0f, 0.7f), Shader.TileMode.CLAMP)
     corner.setLocalMatrix(
         Matrix().apply {
-            setScale(900f * sx * SQRT2, 420f * sy * SQRT2)
+            setScale(650f * sx * SQRT2, 380f * sy * SQRT2)
             postTranslate(w, 0f)
         },
     )

@@ -34,6 +34,7 @@ import io.github.explorew.firetvhome.push.PushRepository
 import io.github.explorew.firetvhome.update.UpdateInfo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
@@ -74,6 +75,36 @@ class WalkthroughTest {
 
     @Test
     fun home03Recommended() = home("03_home_recommended", library, focus = "item:r3", scroll = 2)
+
+    @Test
+    fun home48NoBackdrop() = home("48_episode_still", library, focus = "item:e3")
+
+    @Test
+    fun home49PosterOnly() = home("49_poster_only", library, focus = "item:r1", scroll = 2)
+
+    @Test
+    fun home50BackdropsOff() = home("50_backdrops_off", library.copy(showBackdrops = false), focus = "item:e1")
+
+    @Test
+    fun backdropOrderAndFallbacks() {
+        val full = BackdropSize.FULL_HD
+        val hd = BackdropSize.HD
+        val movie = recommended[2]
+        val candidates = backdropSources(movie, full, FakeActions) { _, width -> "tmdb/$width" }
+        // The fake Thumb delegates to Backdrop for this item. Only try it once.
+        assertEquals(
+            listOf(
+                BackdropSource("tmdb/1920", full),
+                BackdropSource("tmdb/1280", full),
+                BackdropSource("art://backdrop/r3", full),
+                BackdropSource("art://poster/r3", hd, colorField = true),
+            ),
+            candidates,
+        )
+        assertEquals(1, backdropSources(movie, full, FakeActions) { _, _ -> "tmdb/1280" }.count { it.url.startsWith("tmdb/") })
+        assertEquals("art://thumb/e3", backdropSources(nextUp.first(), hd, FakeActions).single().url)
+        assertEquals(emptyList<BackdropSource>(), backdropSources(movie.copy(id = "none"), full, FakeActions))
+    }
 
     @Test
     fun home04Apps() = home("04_home_apps_row", library, focus = "app:media", scroll = 4)
@@ -234,7 +265,17 @@ class WalkthroughTest {
     // ---- TMDb art -------------------------------------------------------------------------
 
     @Test
-    fun tmdb42Settings() = snap("42_settings_tmdb", focus = "setting:tmdb", scroll = 12) {
+    fun settings46RowFocus() = snap("46_row_focus", focus = "setting:rowFocus", scroll = 12) {
+        SettingsScreen(library, settingsUi, NoSettings, {}, {}, {})
+    }
+
+    @Test
+    fun settings47RememberRow() = snap("47_remember_row", focus = "setting:rowFocus", scroll = 12) {
+        SettingsScreen(library.copy(rememberRowFocus = true), settingsUi, NoSettings, {}, {}, {})
+    }
+
+    @Test
+    fun tmdb42Settings() = snap("42_settings_tmdb", focus = "setting:tmdb", scroll = 13) {
         SettingsScreen(library, settingsUi.copy(tmdb = TmdbUi(hasKey = true, enabled = true, kept = 37)), NoSettings, {}, {}, {})
     }
 
@@ -394,6 +435,7 @@ class WalkthroughTest {
         override fun toggleDirectHome() = Unit
         override fun openAmazonHome() = Unit
         override fun setBackdrops(on: Boolean) = Unit
+        override fun setRememberRowFocus(on: Boolean) = Unit
         override fun checkUpdate() = Unit
         override fun installUpdate() = Unit
         override fun clearCrash() = Unit

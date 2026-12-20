@@ -110,6 +110,7 @@ interface SettingsActions {
     fun toggleDirectHome()
     fun openAmazonHome()
     fun setBackdrops(on: Boolean)
+    fun setRememberRowFocus(on: Boolean)
     fun checkUpdate()
     fun installUpdate()
     fun clearCrash()
@@ -221,6 +222,7 @@ fun SettingsRoute(
             }
 
             override fun setBackdrops(on: Boolean) = vm.setShowBackdrops(on)
+            override fun setRememberRowFocus(on: Boolean) = vm.setRememberRowFocus(on)
             override fun checkUpdate() = vm.checkForUpdate(force = true)
             override fun installUpdate() = vm.installUpdate()
             override fun clearCrash() {
@@ -420,7 +422,20 @@ fun SettingsScreen(
             }
 
             // ---- Appearance ----------------------------------------------------------------
-            item { Section("外观") }
+            item { Section("浏览与外观") }
+            item {
+                SettingRow(
+                    title = "首页上下换行",
+                    value = if (state.rememberRowFocus) "记住每行位置" else "就近选卡",
+                    description = if (state.rememberRowFocus) {
+                        "回到这一行时，选中上次停留的卡片。按确认键改为就近选卡"
+                    } else {
+                        "上下移动时，选中离当前列最近的卡片。按确认键改为记住每行位置"
+                    },
+                    onClick = { actions.setRememberRowFocus(!state.rememberRowFocus) },
+                    previewKey = "setting:rowFocus",
+                )
+            }
             item {
                 SettingRow(
                     title = "背景大图",

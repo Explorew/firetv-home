@@ -75,33 +75,37 @@ fun languageRank(language: String?): Int = when {
 }
 
 /**
- * The backdrop to use, as a TMDb file path: about 16:9 and at least 960 px wide. Ranked by
+ * The backdrop to use: about 16:9 and at least 960 px wide. Ranked by
  * language ([languageRank]: the hero writes the title over it, so text-free wins), then by
- * being big enough for the 1280 px backdrop, then by TMDb users' votes.
+ * usable resolution at the sizes we actually fetch, then by TMDb users' votes.
  */
-fun pickBackdrop(images: List<TmdbImage>): String? = images
+fun pickBackdrop(images: List<TmdbImage>): TmdbImage? = images
     .filter { isSafeImagePath(it.path) && it.isLandscape() }
     .sortedWith(
         compareBy<TmdbImage>(
             { languageRank(it.language) },
-            { if (it.width >= 1280) 0 else 1 },
+            { if (it.width in 1920..MAX_ORIGINAL_WIDTH) 0 else if (it.width >= 1280) 1 else 2 },
             { -it.voteAverage },
             { -it.voteCount },
         ),
     )
     .firstOrNull()
-    ?.path
 
 private fun TmdbImage.isLandscape(): Boolean = width >= 960 && height > 0 && width.toFloat() / height in 1.6f..1.9f
 
-/** TMDb serves fixed widths: the smallest that covers a [widthPx] slot, never the original. */
-fun tmdbSize(widthPx: Int): String = when {
+// TMDb jumps from w1280 to original. Only opt in for a measured large surface
+// and a known, bounded landscape image. Never fetch a 4K file on focus.
+private const val MAX_ORIGINAL_WIDTH = 2560
+
+fun tmdbSize(widthPx: Int, sourceWidth: Int = 0): String = when {
     widthPx <= 300 -> "w300"
     widthPx <= 780 -> "w780"
+    widthPx > 1280 && sourceWidth in 1281..MAX_ORIGINAL_WIDTH -> "original"
     else -> "w1280"
 }
 
-fun tmdbImageUrl(path: String, widthPx: Int): String = "https://image.tmdb.org/t/p/${tmdbSize(widthPx)}$path"
+fun tmdbImageUrl(path: String, widthPx: Int, sourceWidth: Int = 0): String =
+    "https://image.tmdb.org/t/p/${tmdbSize(widthPx, sourceWidth)}$path"
 
 // ---- keeping answers ------------------------------------------------------------------------------
 
@@ -126,14 +130,23 @@ object ArtCachePolicy {
     const val UNMATCHED_MS = 7 * DAY
 }
 
-/** One kept answer, stored as "F|time|ref|path", "N|time|ref" or "U|time". */
-data class ArtEntry(val kind: Kind, val at: Long, val ref: TmdbRef? = null, val path: String? = null) {
+/** A found entry can have a fifth field for source width. Older entries still work at w1280. */
+data class ArtEntry(
+    val kind: Kind,
+    val at: Long,
+    val ref: TmdbRef? = null,
+    val path: String? = null,
+    val sourceWidth: Int = 0,
+) {
     enum class Kind(val code: String) { FOUND("F"), NO_ART("N"), UNMATCHED("U") }
 
-    fun encode(): String = listOfNotNull(kind.code, at.toString(), ref?.toString(), path).joinToString("|")
+    fun encode(): String = listOfNotNull(
+        kind.code, at.toString(), ref?.toString(), path, sourceWidth.takeIf { it > 0 }?.toString(),
+    ).joinToString("|")
 
     companion object {
-        fun found(at: Long, ref: TmdbRef, path: String) = ArtEntry(Kind.FOUND, at, ref, path)
+        fun found(at: Long, ref: TmdbRef, path: String, sourceWidth: Int = 0) =
+            ArtEntry(Kind.FOUND, at, ref, path, sourceWidth)
 
         fun noArt(at: Long, ref: TmdbRef) = ArtEntry(Kind.NO_ART, at, ref)
 
@@ -146,7 +159,7 @@ data class ArtEntry(val kind: Kind, val at: Long, val ref: TmdbRef? = null, val 
                 "F" -> {
                     val ref = parts.getOrNull(2)?.let(TmdbRef::parse) ?: return null
                     val path = parts.getOrNull(3)?.takeIf(::isSafeImagePath) ?: return null
-                    found(at, ref, path)
+                    found(at, ref, path, parts.getOrNull(4)?.toIntOrNull()?.takeIf { it > 0 } ?: 0)
                 }
                 "N" -> noArt(at, parts.getOrNull(2)?.let(TmdbRef::parse) ?: return null)
                 "U" -> unmatched(at)
