@@ -309,13 +309,9 @@ fun HomeScreen(
 
             // Rows never scroll themselves into view. A row that gains focus snaps its top to
             // the top of the list instead, so the row above is always fully out of sight.
-            val prefetch = remember { HomeRowPrefetch() }
-            val listState = rememberLazyListState(
-                initialFirstVisibleItemIndex = LocalPreviewScroll.current,
-                prefetchStrategy = prefetch,
-            )
+            val listState = rememberLazyListState(initialFirstVisibleItemIndex = LocalPreviewScroll.current)
             val listScope = rememberCoroutineScope()
-            val alignment = remember(listState, listScope) { HomeRowAlignment(listState, listScope, prefetch) }
+            val alignment = remember(listState, listScope) { HomeRowAlignment(listState, listScope) }
             val alignRow: (Int) -> Modifier = { index ->
                 Modifier.onFocusChanged { focusState ->
                     if (focusState.hasFocus) alignment.align(index)
@@ -395,8 +391,7 @@ fun HomeScreen(
 
                     rows.forEachIndexed { position, row ->
                         val index = rowIndex++
-                        item(key = row.key, contentType = if (row.wide) "wide" else "poster") {
-                            alignment.RetainPeek(row.key)
+                        item(key = row.key) {
                             MediaRowView(
                                 row = row,
                                 modifier = alignRow(index),
@@ -414,8 +409,7 @@ fun HomeScreen(
                     }
 
                     val appsIndex = rowIndex
-                    item(key = "apps", contentType = "apps") {
-                        alignment.RetainPeek("apps")
+                    item(key = "apps") {
                         AppsRow(
                             modifier = alignRow(appsIndex),
                             apps = state.apps,
@@ -732,12 +726,7 @@ private fun AppsRow(
     onSystemSettings: () -> Unit,
     onSystemSettingsFocus: () -> Unit,
 ) {
-    CardRow(
-        title = "应用",
-        subtitle = null,
-        gap = CardSizes.AppGap,
-        modifier = modifier,
-    ) {
+    CardRow(title = "应用", subtitle = null, gap = CardSizes.AppGap, modifier = modifier) {
         if (!appsLoaded) {
             items(6) { PlaceholderCard(CardSizes.AppWidth, CardSizes.AppHeight) }
             return@CardRow
