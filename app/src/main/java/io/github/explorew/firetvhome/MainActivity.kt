@@ -19,12 +19,23 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import io.github.explorew.firetvhome.ui.AppRoot
 import io.github.explorew.firetvhome.ui.FireTvHomeTheme
+import java.io.FileDescriptor
+import java.io.PrintWriter
 
 class MainActivity : ComponentActivity() {
     private val vm: HomeViewModel by viewModels()
 
     /** Bumped whenever Home is pressed so the UI returns to the home screen. */
     private val homeSignal = mutableIntStateOf(0)
+
+    // Explicit ADB diagnostics only. No titles, provider IDs, user data or routine log output.
+    override fun dump(prefix: String, fd: FileDescriptor?, writer: PrintWriter, args: Array<String>?) {
+        if (args?.contains("--chart-gaps") != true) {
+            super.dump(prefix, fd, writer, args)
+            return
+        }
+        vm.discovery.chartGaps().forEach { writer.println(prefix + it) }
+    }
 
     private val packageChanges = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {

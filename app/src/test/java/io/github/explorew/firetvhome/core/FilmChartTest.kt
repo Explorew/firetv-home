@@ -3,6 +3,7 @@ package io.github.explorew.firetvhome.core
 import io.github.explorew.firetvhome.data.ChartFiles
 import io.github.explorew.firetvhome.data.ChartMatches
 import io.github.explorew.firetvhome.data.Shelf
+import io.github.explorew.firetvhome.data.chartGaps
 import io.github.explorew.firetvhome.data.filtered
 import io.github.explorew.firetvhome.data.reconcileChart
 import io.github.explorew.firetvhome.emby.EmbyItem
@@ -104,6 +105,20 @@ class FilmChartTest {
         assertEquals(listOf(5), shelf.filtered(choice.copy(board = DiscoveryBoard.SCIENCE)).entries.map { it.rank })
         assertEquals(MovieSource.DOUBAN, MovieSource.LIBRARY.step(-1))
         assertEquals(MovieSource.LIBRARY, MovieSource.DOUBAN.step(1))
+    }
+
+    @Test fun chartGapsUseOnlyCompletedFullShelvesAndReturnOriginalPositions() {
+        val all = Selection(MovieSource.IMDB)
+        val omitted = setOf(1, 20, 21, 127, 250)
+        val rows = ids.mapIndexed { i, key -> DiscoveryEntry(movie(key), i + 1) }.filterNot { it.rank in omitted }
+        val done = Shelf(rows, completed = 100, chartDigest = "version")
+        val shelves = mapOf(all to done, all.copy(board = DiscoveryBoard.ANIMATION) to done.copy(entries = rows.take(1)))
+        assertEquals(listOf("chart IMDB digest=version matched=245 missing=1,20,21,127,250", "chart DOUBAN not-ready"),
+            shelves.chartGaps())
+        for (invalid in listOf(done.copy(loading = true), done.copy(error = "timeout"), done.copy(completed = null),
+            done.copy(entries = rows + rows.first()), done.copy(entries = rows + rows.first().copy(rank = 251)))) {
+            assertEquals("chart IMDB not-ready", mapOf(all to invalid).chartGaps().first())
+        }
     }
 
     @Test fun refreshKeepsLiveEditsAndNewServerFlagsAndDropsHiddenMovies() {

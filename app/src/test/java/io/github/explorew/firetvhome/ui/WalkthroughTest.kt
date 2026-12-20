@@ -558,6 +558,14 @@ class WalkthroughTest {
             true, FakeActions, {}, {}, {}, dates = mapOf(MovieSource.IMDB to "2025-08-20"))
     }
 
+    @Test
+    fun discoveryAllFocus() = snap("70_discovery_all", focus = "board:MOVIES", menu = "boards") {
+        // Same committed shelf as discoveryOffline, with focus moved from Animation to All.
+        val entries = recommended.mapIndexed { i, item -> DiscoveryEntry(item, i + 1) }
+        DiscoveryScreen(Selection(MovieSource.DOUBAN, DiscoveryBoard.ROMANCE), Shelf(entries),
+            true, FakeActions, {}, {}, {}, dates = mapOf(MovieSource.DOUBAN to "2026-03-21"))
+    }
+
     @Composable
     private fun DiscoverySample(items: List<EmbyItem>) {
         val entries = items.mapIndexed { i, item -> DiscoveryEntry(item, i + 1, 9.0 - i * .08) }

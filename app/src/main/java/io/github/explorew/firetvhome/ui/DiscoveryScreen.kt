@@ -105,7 +105,7 @@ internal fun DiscoveryRoute(vm: HomeViewModel, state: HomeState, actions: HomeAc
             board = it
             Log.d("Discovery", "apply ${it.source} ${it.board}")
         }, onRetry = { retry++ }, onBack = onBack,
-        dates = dates, available = shelves,
+        dates = dates,
     )
 }
 
@@ -128,7 +128,6 @@ internal fun DiscoveryScreen(
     onRetry: () -> Unit,
     onBack: () -> Unit,
     dates: Map<MovieSource, String> = emptyMap(),
-    available: Map<Selection, Shelf> = emptyMap(),
 ) {
     val live = LocalPreviewImages.current == null
     val preview = LocalPreviewFocus.current
@@ -139,12 +138,6 @@ internal fun DiscoveryScreen(
     val home = remember { FocusRequester() }
     val previewPicker = LocalPreviewMenu.current == "boards"
     val picker = remember { MutableTransitionState(previewPicker) }
-    var draft by remember { mutableStateOf<Selection?>(null) }
-    // Preview only already resolved shelves. Paging through the menu never fans out network requests.
-    val sample = remember(draft, available, board, picker.targetState) {
-        draft?.takeIf { picker.targetState && it != board }?.let { available[it.key]?.filtered(it) }
-            ?.entries?.takeIf { it.isNotEmpty() }
-    }
     var openedFromHeader by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<EmbyItem?>(null) }
     val memory = remember(board) { FocusMemory() }
@@ -214,7 +207,7 @@ internal fun DiscoveryScreen(
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (showBackdrops) {
             BackdropLayer(
-                sources = { size -> (sample?.firstOrNull() ?: settled.value)?.item?.let { backdropSources(it, size, actions) }.orEmpty() },
+                sources = { size -> settled.value?.item?.let { backdropSources(it, size, actions) }.orEmpty() },
                 modifier = Modifier.size(450.dp, 398.dp),
                 panel = true,
             )
@@ -224,26 +217,17 @@ internal fun DiscoveryScreen(
             Modifier.padding(start = 55.dp).width(325.dp).height(GridBottom + 3.dp),
             contentAlignment = Alignment.BottomStart,
         ) {
-            HeroTransition({ sample?.firstOrNull() ?: settled.value }) { entry ->
+            HeroTransition({ settled.value }) { entry ->
                 if (entry != null) DiscoveryDetails(entry)
             }
         }
         CompositionLocalProvider(LocalFocusMemory provides memory) {
-            key(board, sample != null) {
-                if (entries.isNotEmpty() || sample != null) {
-                    // A cached preview can replace a scrolled grid. Recreate the previous viewport
-                    // around its last focus so Right/Down from the menu button has a live target.
-                    val initial = remember {
-                        when {
-                            sample != null -> 0
-                            !live -> first
-                            else -> Snapshot.withoutReadObservation { remembered.intValue }.coerceIn(0, entries.lastIndex)
-                        }
-                    }
+            key(board) {
+                if (entries.isNotEmpty()) {
                     PosterGrid(
-                        sample ?: entries, initial, cards, heading, posterPx, actions,
+                        entries, first, cards, heading, posterPx, actions,
                         onFocus = { index ->
-                            if (sample == null && index in entries.indices) {
+                            if (index in entries.indices) {
                                 remembered.intValue = index
                                 current.value = entries[index]
                             }
@@ -265,7 +249,6 @@ internal fun DiscoveryScreen(
                                     onClick = {
                                         if (shelf.error != null) onRetry() else {
                                             openedFromHeader = false
-                                            draft = board
                                             picker.targetState = true
                                         }
                                     },
@@ -287,7 +270,6 @@ internal fun DiscoveryScreen(
             onHome = onBack,
             choose = {
                 openedFromHeader = true
-                draft = board
                 picker.targetState = true
             },
             returnToGrid = { focusGrid() },
@@ -302,7 +284,7 @@ internal fun DiscoveryScreen(
                 BoardPicker(board, dates, Modifier.animateEnterExit(
                     enter = slideInHorizontally(Motion.enter(Motion.MENU_IN_MS)) { slidePx },
                     exit = slideOutHorizontally(Motion.exit(Motion.MENU_OUT_MS)) { slidePx },
-                ), onPreview = { draft = it }) {
+                )) {
                     picker.targetState = false
                     if (it == board) focusGrid() else onBoard(it)
                 }
@@ -504,17 +486,16 @@ private fun BoardPicker(
     board: Selection,
     dates: Map<MovieSource, String>,
     modifier: Modifier,
-    onPreview: (Selection) -> Unit,
     select: (Selection) -> Unit,
 ) {
     val request = remember { FocusRequester() }
     val preview = LocalPreviewMenu.current != null
+    // Keep edits inside the drawer. Only confirming a genre changes the visible shelf.
     var source by remember { mutableStateOf(board.source) }
     val selected = if (board.source == source) board.board else DiscoveryBoard.MOVIES
     val stamp = dates[source]
     fun cycle(step: Int) {
         source = source.step(step)
-        onPreview(Selection(source, if (board.source == source) board.board else DiscoveryBoard.MOVIES))
         Log.d("Discovery", "source=$source")
     }
     LaunchedEffect(Unit) {
@@ -537,7 +518,6 @@ private fun BoardPicker(
             onClick = { cycle(1) },
             modifier = Modifier.height(66.dp).focusRequester(request)
                 .focusProperties { up = FocusRequester.Cancel; left = FocusRequester.Cancel; right = FocusRequester.Cancel }
-                .onFocusChanged { if (it.isFocused) onPreview(Selection(source, selected)) }
                 .onPreviewKeyEvent {
                     if (it.key != Key.DirectionLeft && it.key != Key.DirectionRight) false
                     else {
@@ -562,8 +542,7 @@ private fun BoardPicker(
                             left = request
                             right = FocusRequester.Cancel
                             if (genre == DiscoveryBoard.entries.last()) down = FocusRequester.Cancel
-                        }
-                        .onFocusChanged { if (it.isFocused) onPreview(choice) },
+                        },
                 )
             }
         }

@@ -8,7 +8,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.Serializable
 
 internal enum class DiscoveryBoard(val title: String, val genre: Int? = null) {
-    MOVIES("全部类型"), DRAMA("剧情", 18), ROMANCE("爱情", 10749),
+    MOVIES("全部"), DRAMA("剧情", 18), ROMANCE("爱情", 10749),
     ACTION("动作", 28), SCIENCE("科幻", 878), MYSTERY("悬疑", 9648), ANIMATION("动画", 16),
 }
 

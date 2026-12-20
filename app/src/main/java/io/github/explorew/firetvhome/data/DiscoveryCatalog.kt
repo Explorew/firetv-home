@@ -8,6 +8,7 @@ import io.github.explorew.firetvhome.art.TmdbConfig
 import io.github.explorew.firetvhome.core.Discovery
 import io.github.explorew.firetvhome.core.DiscoveryBoard
 import io.github.explorew.firetvhome.core.DiscoveryEntry
+import io.github.explorew.firetvhome.core.FilmChart
 import io.github.explorew.firetvhome.core.MovieSource
 import io.github.explorew.firetvhome.core.Selection
 import io.github.explorew.firetvhome.core.accepts
@@ -29,7 +30,22 @@ internal data class Shelf(
     val loading: Boolean = false,
     val error: String? = null,
     val completed: Long? = null,
+    val chartDigest: String? = null,
 )
+
+/** Inspect only the complete source shelf. A genre subset or an in-flight batch would give false gaps. */
+internal fun Map<Selection, Shelf>.chartGaps(): List<String> =
+    MovieSource.entries.filter { it.file != null }.map { source ->
+        val shelf = this[Selection(source)]
+        val ranks = shelf?.entries?.mapTo(mutableSetOf()) { it.rank }.orEmpty()
+        if (shelf?.completed == null || shelf.loading || shelf.error != null || shelf.chartDigest == null ||
+            ranks.size != shelf.entries.size || ranks.any { it !in 1..FilmChart.SIZE }) {
+            "chart $source not-ready"
+        } else {
+            val gaps = (1..FilmChart.SIZE).filterNot { it in ranks }
+            "chart $source digest=${shelf.chartDigest} matched=${ranks.size} missing=${gaps.joinToString(",")}"
+        }
+    }
 
 internal fun Shelf.filtered(choice: Selection): Shelf =
     if (choice.key == choice) this else copy(entries = entries.filter { choice.board.accepts(it.item) })
@@ -46,6 +62,8 @@ internal class DiscoveryCatalog(
     private fun account() = listOf(prefs.embyServer, prefs.embyServerId, prefs.embyUserId).joinToString("\u0000")
     val shelves = MutableStateFlow<Map<Selection, Shelf>>(emptyMap())
     val dates = MutableStateFlow<Map<MovieSource, String>>(emptyMap())
+
+    fun chartGaps() = shelves.value.chartGaps()
 
     var selection: Selection
         get() = runCatching {
@@ -169,7 +187,7 @@ internal class DiscoveryCatalog(
             val cached = files.load(owner, source)?.takeIf { it.digest == chart.digest }
             val old = cached?.entries.orEmpty().filterNot { it.item.id in dismissed }
             if (!force && cached?.fresh(System.currentTimeMillis()) == true) {
-                put(Shelf(old, completed = start))
+                put(Shelf(old, completed = start, chartDigest = chart.digest))
                 Log.i("Discovery", "offline $source cached=${old.size} ms=${SystemClock.elapsedRealtime()-start}")
                 return@withContext
             }
@@ -206,7 +224,7 @@ internal class DiscoveryCatalog(
                     .onFailure { Log.w("Discovery", "offline $source cache write failed") }
                 // Don't move the card under the user's finger when an expired cache changes order.
                 val keepPosition = old.isNotEmpty() && visible.map { it.item.id } != result.map { it.item.id }
-                put(Shelf(if (keepPosition) visible else result, completed = end))
+                put(Shelf(if (keepPosition) visible else result, completed = end, chartDigest = chart.digest))
                 result
             }
             val counts = DiscoveryBoard.entries.joinToString(",") { genre -> joined.count { genre.accepts(it.item) }.toString() }
