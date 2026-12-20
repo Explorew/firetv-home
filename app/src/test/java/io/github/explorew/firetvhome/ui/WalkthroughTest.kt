@@ -21,6 +21,10 @@ import io.github.explorew.firetvhome.InputMode
 import io.github.explorew.firetvhome.SearchState
 import io.github.explorew.firetvhome.MediaRow
 import io.github.explorew.firetvhome.RowKind
+import io.github.explorew.firetvhome.art.ArtEntry
+import io.github.explorew.firetvhome.art.TmdbImage
+import io.github.explorew.firetvhome.art.TmdbRef
+import io.github.explorew.firetvhome.art.tmdbImageUrl
 import io.github.explorew.firetvhome.data.AppEntry
 import io.github.explorew.firetvhome.emby.EmbyClientApp
 import io.github.explorew.firetvhome.emby.EmbyItem
@@ -35,6 +39,7 @@ import io.github.explorew.firetvhome.update.UpdateInfo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
@@ -84,6 +89,52 @@ class WalkthroughTest {
 
     @Test
     fun home50BackdropsOff() = home("50_backdrops_off", library.copy(showBackdrops = false), focus = "item:e1")
+
+    @Test
+    fun home51DifferentContinueArt() {
+        // Reuse the sample skyline as this film's second still. Keep the
+        // episode using that fixture off screen in this scenario.
+        val state = library.copy(rows = library.rows.map {
+            if (it.kind == RowKind.NEXT_UP) it.copy(items = it.items.drop(1)) else it
+        })
+        withAlternateArt(resume[1]) {
+            home("51_distinct_continue_art", state, focus = "item:m1")
+        }
+    }
+
+    @Test
+    fun home52OnlyOneStill() {
+        val movie = recommended[2].withUserData { it.copy(playedPercentage = 50.0) }
+        val state = library.copy(rows = library.rows.map {
+            if (it.kind == RowKind.RESUME) it.copy(items = listOf(resume.first(), movie, resume.last())) else it
+        })
+        home("52_single_still", state, focus = "item:r3")
+    }
+
+    @Test
+    fun continueCardsKeepEpisodeStillsAndReserveTheHeroForTheBackground() {
+        val movie = resume[1]
+        assertEquals("art://thumb/m1", continueArtUrl(movie, 448, 252, FakeActions))
+        assertNull(continueArtUrl(recommended[2], 448, 252, FakeActions)) // use its poster
+        withAlternateArt(movie) {
+            assertEquals(tmdbImageUrl("/skyline.jpg", 448), continueArtUrl(movie, 448, 252, FakeActions))
+            assertEquals(tmdbImageUrl("/tracks.jpg", 1920, 1920), backdropSources(movie, BackdropSize.FULL_HD, FakeActions).first().url)
+            val episode = resume.first().copy(seriesId = movie.id, imageTags = mapOf("Primary" to "still"))
+            assertEquals("art://thumb/e1", continueArtUrl(episode, 448, 252, FakeActions))
+        }
+    }
+
+    private fun withAlternateArt(movie: EmbyItem, test: () -> Unit) {
+        val key = artKey(movie)
+        val entry = ArtEntry.found(1, TmdbRef(TmdbRef.Kind.MOVIE, 1), "/tracks.jpg", 1920)
+            .withCard(listOf(TmdbImage(path = "/skyline.jpg", width = 1280, height = 720)))
+        val prior = TmdbArt.found.put(key, entry)
+        try {
+            test()
+        } finally {
+            if (prior == null) TmdbArt.found.remove(key) else TmdbArt.found[key] = prior
+        }
+    }
 
     @Test
     fun backdropOrderAndFallbacks() {
@@ -455,6 +506,8 @@ class WalkthroughTest {
             posters.forEach { id -> load("poster_$id")?.let { out["art://poster/$id"] = it } }
             listOf("e1", "m1", "e2", "r3", "r6").forEach { id -> load("backdrop_$id")?.let { out["art://backdrop/$id"] = it } }
             listOf("e1", "m1", "e2", "e3", "e4").forEach { id -> load("thumb_$id")?.let { out["art://thumb/$id"] = it } }
+            out[tmdbImageUrl("/tracks.jpg", 1920, 1920)] = out.getValue("art://backdrop/m1")
+            out[tmdbImageUrl("/skyline.jpg", 448)] = out.getValue("art://thumb/e3")
             listOf("e1", "m1", "r3", "r6").forEach { id -> load("logo_$id")?.let { out["art://logo/$id"] = it } }
             out
         }

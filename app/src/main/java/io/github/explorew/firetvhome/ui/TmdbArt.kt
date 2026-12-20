@@ -14,7 +14,6 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import coil.imageLoader
 import coil.request.ImageRequest
-import coil.request.SuccessResult
 import io.github.explorew.firetvhome.art.ArtEntry
 import io.github.explorew.firetvhome.art.CacheUse
 import io.github.explorew.firetvhome.art.TmdbClient
@@ -116,6 +115,9 @@ object TmdbArt {
         return tmdbImageUrl(entry.path ?: return null, widthPx, entry.sourceWidth)
     }
 
+    fun cardUrl(item: EmbyItem, widthPx: Int): String? =
+        found[artKey(item)]?.cardPath?.let { tmdbImageUrl(it, widthPx) }
+
     /** Looks up a show's library entry (its TMDb id) for episodes. Set by the home screen. */
     @Volatile
     var library: (suspend (List<String>) -> List<EmbyItem>)? = null
@@ -130,7 +132,14 @@ object TmdbArt {
 
     // ---- state shared with the workers (guarded by [lock]) ----------------------------------------
 
-    private class Job(val key: String, val item: EmbyItem, var probe: Boolean, val refresh: Boolean, val generation: Int)
+    private class Job(
+        val key: String,
+        val item: EmbyItem,
+        var probe: Boolean,
+        val refresh: Boolean,
+        val generation: Int,
+        val supplement: ArtEntry?,
+    )
 
     private val lock = Any()
     private var generation = 0
@@ -268,9 +277,10 @@ object TmdbArt {
             stored.forEach { (k, v) -> (v as? String)?.let(ArtEntry::decode)?.let { entries[k] = it } }
             for ((k, entry) in entries) {
                 when (cacheUse(entry, now)) {
-                    CacheUse.SHOW -> {
+                    CacheUse.SHOW, CacheUse.ADD_CARD -> {
                         show[k] = entry
-                        settled += k
+                        // A fresh legacy entry needs no work until it appears in 接着看.
+                        if (entry.cardChecked) settled += k
                     }
                     CacheUse.SHOW_AND_REFRESH -> {
                         show[k] = entry
@@ -341,13 +351,13 @@ object TmdbArt {
     }
 
     /** Every title on the home screen. Those not on screen wait their turn. */
-    fun everything(items: List<EmbyItem>, probeKeys: Set<String>) {
+    fun everything(items: List<EmbyItem>) {
         if (mode != Mode.ON) return
         synchronized(lock) {
             for (item in items) {
                 if (item.isPlaceholder) continue
                 val key = artKey(item)
-                enqueue(key, item, key in probeKeys, toScreen = false, first = false)
+                enqueue(key, item, probe = false, toScreen = false, first = false)
             }
         }
         wake()
@@ -356,7 +366,8 @@ object TmdbArt {
     /** Guarded by [lock]. */
     private fun enqueue(key: String, item: EmbyItem, probe: Boolean, toScreen: Boolean, first: Boolean) {
         if (key in running || key in settled) return
-        val use = cacheUse(entries[key], System.currentTimeMillis())
+        val entry = entries[key]
+        val use = cacheUse(entry, System.currentTimeMillis(), visibleWideCard = toScreen && probe)
         if (use == CacheUse.SHOW || use == CacheUse.SKIP) return
         val refresh = use == CacheUse.SHOW_AND_REFRESH
         val existing = pending[key]
@@ -370,7 +381,7 @@ object TmdbArt {
             }
             return
         }
-        val job = Job(key, item, probe, refresh, generation)
+        val job = Job(key, item, probe, refresh, generation, entry.takeIf { use == CacheUse.ADD_CARD })
         pending[key] = job
         when {
             refresh || !toScreen -> laterQueue.addLast(job)
@@ -465,7 +476,7 @@ object TmdbArt {
     // ---- one lookup -----------------------------------------------------------------------------
 
     private sealed interface Outcome {
-        data class Found(val ref: TmdbRef, val path: String, val width: Int, val candidates: Int) : Outcome
+        data class Found(val entry: ArtEntry, val candidates: Int) : Outcome
 
         data class NoArt(val ref: TmdbRef) : Outcome
 
@@ -510,13 +521,23 @@ object TmdbArt {
         val images = try {
             client.backdrops(ref)
         } catch (e: TmdbException) {
-            if (e.failure == TmdbException.Failure.NOT_FOUND) return Outcome.Unmatched("TMDb 上已经没有 $ref")
+            if (e.failure == TmdbException.Failure.NOT_FOUND) {
+                job.supplement?.let { return Outcome.Found(it.withCard(emptyList()), 0) }
+                return Outcome.Unmatched("TMDb 上已经没有 $ref")
+            }
             throw e
         }
-        val image = pickBackdrop(images) ?: return Outcome.NoArt(ref)
-        val path = image.path ?: return Outcome.NoArt(ref)
-        if (job.probe && !job.refresh && !probe(path)) return Outcome.Retry("图片下载失败")
-        return Outcome.Found(ref, path, image.width, images.size)
+        val hero = job.supplement ?: run {
+            val image = pickBackdrop(images) ?: return Outcome.NoArt(ref)
+            val path = image.path ?: return Outcome.NoArt(ref)
+            ArtEntry.found(System.currentTimeMillis(), ref, path, image.width)
+        }
+        val entry = hero.withCard(images)
+        // A failed card download must not discard a good full-size backdrop.
+        if (job.probe && !job.refresh && synchronized(lock) { job.key in shown }) {
+            entry.cardPath?.let { warmCard(it) }
+        }
+        return Outcome.Found(entry, images.size)
     }
 
     /** Which TMDb title this is: Emby's TMDb id, else IMDb/TVDB through /find, else a careful search. */
@@ -566,11 +587,11 @@ object TmdbArt {
     }
 
     /** Loads the image at the card's size first, so the card swaps to it at once. */
-    private suspend fun probe(path: String): Boolean {
-        val context = appContext ?: return false
-        val (w, h) = cardSize ?: return true
+    private suspend fun warmCard(path: String) {
+        val context = appContext ?: return
+        val (w, h) = cardSize ?: return
         val request = ImageRequest.Builder(context).data(tmdbImageUrl(path, w)).size(w, h).build()
-        return context.imageLoader.execute(request) is SuccessResult
+        context.imageLoader.execute(request)
     }
 
     private suspend fun finish(job: Job, outcome: Outcome, ms: Long) {
@@ -584,15 +605,16 @@ object TmdbArt {
         if (!current) return
         when (outcome) {
             is Outcome.Found -> {
-                val entry = ArtEntry.found(now, outcome.ref, outcome.path, outcome.width)
+                val entry = outcome.entry
                 keep(job.key, entry)
                 synchronized(lock) { pauseMs = FIRST_PAUSE_MS }
                 count(ms) { it.copy(found = it.found + 1) }
                 if (job.refresh) {
-                    note("《$title》在后台更新了 TMDb 的图（${outcome.ref}），下次启动换上，${ms}ms")
+                    note("《$title》在后台更新了 TMDb 的图（${entry.ref}），下次启动换上，${ms}ms")
                 } else {
                     withContext(Dispatchers.Main) { found[job.key] = entry }
-                    note("《$title》用 TMDb 的图（${outcome.ref}，${outcome.candidates} 张里挑的），${ms}ms")
+                    val card = if (entry.cardPath != null) "有独立横卡" else "无第二张横图"
+                    note("《$title》用 TMDb 的图（${entry.ref}，${outcome.candidates} 张里挑的，$card），${ms}ms")
                 }
             }
             is Outcome.NoArt -> {

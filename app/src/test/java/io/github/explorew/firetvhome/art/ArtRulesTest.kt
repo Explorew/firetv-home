@@ -105,6 +105,44 @@ class ArtRulesTest {
     }
 
     @Test
+    fun separateCardExcludesTheHeroAndRanksOtherStillsConsistently() {
+        val hero = image("/hero.jpg", votes = 10.0)
+        val other = image("/scene.jpg", width = 1280, height = 720, votes = 8.0)
+        val choices = listOf(
+            hero, hero.copy(language = "zh"), image("/text.jpg", "zh", votes = 9.0),
+            image("/portrait.jpg", width = 1080, height = 1920, votes = 10.0),
+            image("/../bad.jpg", votes = 10.0), image("/less.jpg", votes = 5.0), other,
+        )
+        assertEquals(hero, pickBackdrop(choices))
+        assertEquals("/scene.jpg", pickCardBackdrop(choices, "/hero.jpg"))
+        assertEquals("/scene.jpg", pickCardBackdrop(choices.reversed(), "/hero.jpg"))
+        assertNull(pickCardBackdrop(listOf(hero, hero.copy(width = 3840, height = 2160)), "/hero.jpg"))
+    }
+
+    @Test
+    fun onlyVisibleWideCardsUpgradeOldRecordsAndKeepTheHero() {
+        val legacy = ArtEntry.decode("F|123|movie:1|/hero.jpg|1920")!!
+        assertEquals(CacheUse.SHOW, cacheUse(legacy, 456))
+        assertEquals(CacheUse.ADD_CARD, cacheUse(legacy, 456, visibleWideCard = true))
+        val upgraded = legacy.withCard(listOf(image("/new.jpg"), image("/hero.jpg")))
+        assertEquals(legacy.copy(cardPath = "/new.jpg", cardChecked = true), upgraded)
+        assertEquals(upgraded, ArtEntry.decode(upgraded.encode()))
+        assertEquals(CacheUse.SHOW, cacheUse(upgraded, 456, visibleWideCard = true))
+        assertEquals(CacheUse.SHOW_AND_REFRESH, cacheUse(upgraded, 123 + ArtCachePolicy.FRESH_MS, true))
+        assertEquals(legacy, ArtEntry.decode(legacy.encode() + "|/hero.jpg"))
+        assertEquals(legacy, ArtEntry.decode(legacy.encode() + "|https://example.com/other.jpg"))
+    }
+
+    @Test
+    fun oneStillNeedsNoRepeatLookupEvenOnAnOlderCacheWithoutWidth() {
+        val entry = ArtEntry.decode("F|1|tv:1|/only.jpg")!!.withCard(listOf(image("/only.jpg")))
+        assertNull(entry.cardPath)
+        assertTrue(entry.cardChecked)
+        assertEquals(entry, ArtEntry.decode(entry.encode()))
+        assertEquals(CacheUse.SHOW, cacheUse(entry, 2, visibleWideCard = true))
+    }
+
+    @Test
     fun refusesOddShapesTinyImagesAndUnsafePaths() {
         assertNull(pickBackdrop(listOf(image("/tall.jpg", width = 1000, height = 1500), image("/tiny.jpg", width = 780, height = 439))))
         assertNull(pickBackdrop(listOf(image("https://evil.example/a.jpg"), image("/../a.jpg"), image(null), image("/a.svg"))))

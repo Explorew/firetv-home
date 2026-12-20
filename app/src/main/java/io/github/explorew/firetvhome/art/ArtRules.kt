@@ -93,6 +93,18 @@ fun pickBackdrop(images: List<TmdbImage>): TmdbImage? = images
 
 private fun TmdbImage.isLandscape(): Boolean = width >= 960 && height > 0 && width.toFloat() / height in 1.6f..1.9f
 
+/** Choose a second composition, never the hero file at a smaller CDN size. */
+fun pickCardBackdrop(images: List<TmdbImage>, heroPath: String): String? = images.asSequence()
+    .filter { it.path != heroPath && isSafeImagePath(it.path) && it.isLandscape() }
+    .minWithOrNull(
+        compareBy<TmdbImage>(
+            { languageRank(it.language) },
+            { -it.voteAverage },
+            { -it.voteCount },
+            { it.path },
+        ),
+    )?.path
+
 // TMDb jumps from w1280 to original. Only opt in for a measured large surface
 // and a known, bounded landscape image. Never fetch a 4K file on focus.
 private const val MAX_ORIGINAL_WIDTH = 2560
@@ -130,19 +142,29 @@ object ArtCachePolicy {
     const val UNMATCHED_MS = 7 * DAY
 }
 
-/** A found entry can have a fifth field for source width. Older entries still work at w1280. */
+/** Field 5 is original width. Field 6 is a distinct card path, "-" for none, absent on older TVs. */
 data class ArtEntry(
     val kind: Kind,
     val at: Long,
     val ref: TmdbRef? = null,
     val path: String? = null,
     val sourceWidth: Int = 0,
+    val cardPath: String? = null,
+    val cardChecked: Boolean = false,
 ) {
     enum class Kind(val code: String) { FOUND("F"), NO_ART("N"), UNMATCHED("U") }
 
     fun encode(): String = listOfNotNull(
-        kind.code, at.toString(), ref?.toString(), path, sourceWidth.takeIf { it > 0 }?.toString(),
+        kind.code, at.toString(), ref?.toString(), path,
+        sourceWidth.takeIf { it > 0 || cardChecked }?.toString(),
+        if (cardChecked) cardPath ?: "-" else null,
     ).joinToString("|")
+
+    /** Preserve the hero, timestamp and width when supplementing a pre-upgrade record. */
+    fun withCard(images: List<TmdbImage>): ArtEntry {
+        val hero = path ?: return this
+        return copy(cardPath = pickCardBackdrop(images, hero), cardChecked = true)
+    }
 
     companion object {
         fun found(at: Long, ref: TmdbRef, path: String, sourceWidth: Int = 0) =
@@ -159,7 +181,13 @@ data class ArtEntry(
                 "F" -> {
                     val ref = parts.getOrNull(2)?.let(TmdbRef::parse) ?: return null
                     val path = parts.getOrNull(3)?.takeIf(::isSafeImagePath) ?: return null
-                    found(at, ref, path, parts.getOrNull(4)?.toIntOrNull()?.takeIf { it > 0 } ?: 0)
+                    val entry = found(at, ref, path, parts.getOrNull(4)?.toIntOrNull()?.takeIf { it > 0 } ?: 0)
+                    val card = parts.getOrNull(5) ?: return entry
+                    when {
+                        card == "-" -> entry.copy(cardChecked = true)
+                        card != path && isSafeImagePath(card) -> entry.copy(cardPath = card, cardChecked = true)
+                        else -> entry
+                    }
                 }
                 "N" -> noArt(at, parts.getOrNull(2)?.let(TmdbRef::parse) ?: return null)
                 "U" -> unmatched(at)
@@ -173,6 +201,9 @@ enum class CacheUse {
     /** Show the kept image; don't ask TMDb. */
     SHOW,
 
+    /** Keep the displayed image and only look up the missing alternate card once. */
+    ADD_CARD,
+
     /** Show the kept image, and ask again in the background. */
     SHOW_AND_REFRESH,
 
@@ -183,13 +214,14 @@ enum class CacheUse {
     LOOK_UP,
 }
 
-fun cacheUse(entry: ArtEntry?, now: Long): CacheUse {
+fun cacheUse(entry: ArtEntry?, now: Long, visibleWideCard: Boolean = false): CacheUse {
     if (entry == null) return CacheUse.LOOK_UP
     val age = now - entry.at
     // A clock that went backwards: don't trust the entry.
     if (age < 0) return CacheUse.LOOK_UP
     return when (entry.kind) {
         ArtEntry.Kind.FOUND -> when {
+            age < ArtCachePolicy.FRESH_MS && visibleWideCard && !entry.cardChecked -> CacheUse.ADD_CARD
             age < ArtCachePolicy.FRESH_MS -> CacheUse.SHOW
             age < ArtCachePolicy.MAX_AGE_MS -> CacheUse.SHOW_AND_REFRESH
             else -> CacheUse.LOOK_UP

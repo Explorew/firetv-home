@@ -245,8 +245,7 @@ fun HomeScreen(
     }
     if (tmdbOn) {
         LaunchedEffect(rows) {
-            val cardKeys = rows.filter { it.wide }.flatMap { it.items }.filter(::usesTmdbCardArt).map(::artKey).toSet()
-            TmdbArt.everything(rows.flatMap { it.items }, cardKeys)
+            TmdbArt.everything(rows.flatMap { it.items })
         }
         LaunchedEffect(spot) {
             snapshotFlow { spot.settled }.collect { settled ->
@@ -398,9 +397,14 @@ fun HomeScreen(
                                 modifier = alignRow(index),
                                 firstItemModifier = if (position == 0) Modifier.focusRequester(firstFocus) else Modifier,
                                 imageUrl = { item ->
-                                    if (row.wide) wideArtUrl(item, widePx, actions) else actions.posterUrl(item, posterPx)
+                                    when {
+                                        !row.wide -> actions.posterUrl(item, posterPx)
+                                        !showBackdrops -> wideArtUrl(item, widePx, actions)
+                                        else -> continueArtUrl(item, widePx, wideHeightPx, actions)
+                                    }
                                 },
                                 trackArt = tmdbOn,
+                                distinctArt = row.wide && showBackdrops,
                                 // For 接着看 cards whose title has no landscape still.
                                 stillPosterUrl = { item -> actions.posterUrl(item, wideHeightPx) },
                                 onFocus = { spot.focused = Spotlight.Media(it) },
@@ -665,6 +669,7 @@ private fun MediaRowView(
     firstItemModifier: Modifier,
     imageUrl: (EmbyItem) -> String?,
     trackArt: Boolean,
+    distinctArt: Boolean,
     stillPosterUrl: (EmbyItem) -> String?,
     onFocus: (EmbyItem) -> Unit,
     onClick: (EmbyItem) -> Unit,
@@ -678,7 +683,7 @@ private fun MediaRowView(
     ) {
         itemsIndexed(row.items, key = { _, item -> item.id }) { index, item ->
             val itemModifier = (if (index == 0) firstItemModifier else Modifier).menuKey { onMenu(item) }
-            if (trackArt) TrackOnScreen(item, probe = row.wide && usesTmdbCardArt(item))
+            if (trackArt) TrackOnScreen(item, probe = distinctArt && usesTmdbCardArt(item))
             if (row.wide) {
                 val still = imageUrl(item)
                 WideCard(
@@ -1072,7 +1077,7 @@ private fun fallbackSpotlight(state: HomeState, rows: List<HomeRow>): Spotlight 
 }
 
 /**
- * Landscape art for a 接着看 card or the menu: an episode's own still first (it shows which
+ * Landscape art for the menu or when backdrops are hidden: an episode's own still first (it shows which
  * episode), then TMDb's art when switched on, then Emby's thumb or backdrop.
  */
 private fun wideArtUrl(item: EmbyItem, widthPx: Int, actions: HomeActions): String? {
@@ -1080,10 +1085,26 @@ private fun wideArtUrl(item: EmbyItem, widthPx: Int, actions: HomeActions): Stri
     return TmdbArt.url(item, widthPx) ?: actions.thumbUrl(item, widthPx)
 }
 
+/** Only the 接着看 row shares the screen with the hero at the same aspect ratio. */
+internal fun continueArtUrl(item: EmbyItem, widthPx: Int, heightPx: Int, actions: HomeActions): String? {
+    if (!usesTmdbCardArt(item)) return actions.thumbUrl(item, widthPx)
+    TmdbArt.cardUrl(item, widthPx)?.let { return it }
+
+    // Emby's thumbUrl can be an alias of Backdrop/0. Compare at equal widths.
+    val thumb = actions.thumbUrl(item, widthPx)
+    val backdrop = actions.backdropUrl(item, widthPx)
+    val hero = TmdbArt.url(item, widthPx)
+    if (thumb != null && thumb != backdrop && (hero != null || backdrop != null)) return thumb
+    // null lets WideCard frame the poster on its own colours. Reuse the
+    // only still as a last resort when even a poster is unavailable.
+    if (actions.posterUrl(item, heightPx) != null) return null
+    return thumb ?: hero
+}
+
 /** Tells [TmdbArt] a card is on screen, so its art is looked up before the rest. */
 @Composable
 private fun TrackOnScreen(item: EmbyItem, probe: Boolean) {
-    DisposableEffect(item.id) {
+    DisposableEffect(item.id, probe) {
         TmdbArt.onScreen(item, probe)
         onDispose { TmdbArt.offScreen(item) }
     }
