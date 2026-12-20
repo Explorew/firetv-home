@@ -65,6 +65,14 @@ internal class DiscoveryCatalog(
 
     fun chartGaps() = shelves.value.chartGaps()
 
+    /** Only counts for the first rows of the active list. No network requests or item identifiers. */
+    fun detailSources(): String {
+        val choice = selection
+        val shelf = shelves.value[choice.key]?.filtered(choice) ?: return "sources not-ready"
+        val counts = shelf.entries.take(48).joinToString(",") { it.item.sourceCount?.toString() ?: "?" }
+        return "sources ${choice.source} ${choice.board} counts=$counts"
+    }
+
     var selection: Selection
         get() = runCatching {
             val (source, genre) = prefs.discoverySelection.orEmpty().split('/')

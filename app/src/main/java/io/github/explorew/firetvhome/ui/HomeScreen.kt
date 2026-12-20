@@ -91,6 +91,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import io.github.explorew.firetvhome.HomeState
+import io.github.explorew.firetvhome.core.BrowsePosition
 import io.github.explorew.firetvhome.MediaRow
 import io.github.explorew.firetvhome.RowKind
 import io.github.explorew.firetvhome.data.AppEntry
@@ -179,6 +180,7 @@ fun HomeScreen(
     onManualLogin: () -> Unit,
     onOpenDiscovery: () -> Unit = {},
     restoreDiscovery: Boolean = false,
+    restore: BrowsePosition? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -191,6 +193,12 @@ fun HomeScreen(
     SafeBackHandler(enabled = true) { }
 
     val rows = remember(state.rows) { homeRows(state.rows) }
+    val restoredRow = remember { rows.indexOfFirst { it.key == restore?.row } }
+    val restoredCard = remember {
+        rows.getOrNull(restoredRow)?.let { row -> restore?.resolve(row.items.map { it.id }) } ?: -1
+    }
+    val restoredFocus = remember { FocusRequester() }
+    val focusedPosition = remember { mutableStateOf<(() -> BrowsePosition)?>(null) }
     val fallback = fallbackSpotlight(state, rows)
     val previewFocus = LocalPreviewFocus.current
     val spot = remember { SpotlightState(previewSpotlight(previewFocus, state, rows, actions) ?: fallback, fallback) }
@@ -261,7 +269,8 @@ fun HomeScreen(
 
     val openItem: (EmbyItem) -> Unit = remember(actions) {
         { item ->
-            if (!actions.openItem(item)) {
+            val position = focusedPosition.value?.invoke()?.takeIf { it.itemId == item.id }
+            if (!actions.openItem(item, position)) {
                 Toast.makeText(context, "没找到 Emby 客户端，请在“设置”里选择一个", Toast.LENGTH_LONG).show()
             }
         }
@@ -279,7 +288,11 @@ fun HomeScreen(
         if (!userMoved && menu == null) {
             delay(60)
             if (!userMoved) runCatching {
-                if (restoreDiscovery && state.loggedIn) discoveryFocus.requestFocus() else firstFocus.requestFocus()
+                when {
+                    restoreDiscovery && state.loggedIn -> discoveryFocus.requestFocus()
+                    restoredCard >= 0 && runCatching { restoredFocus.requestFocus() }.isSuccess -> userMoved = true
+                    else -> firstFocus.requestFocus()
+                }
             }
         }
     }
@@ -314,7 +327,9 @@ fun HomeScreen(
 
             // Rows never scroll themselves into view. A row that gains focus snaps its top to
             // the top of the list instead, so the row above is always fully out of sight.
-            val listState = rememberLazyListState(initialFirstVisibleItemIndex = LocalPreviewScroll.current)
+            val listState = rememberLazyListState(
+                initialFirstVisibleItemIndex = restoredRow.takeIf { it >= 0 } ?: LocalPreviewScroll.current,
+            )
             val listScope = rememberCoroutineScope()
             val alignment = remember(listState, listScope) { HomeRowAlignment(listState, listScope) }
             val alignRow: (Int) -> Modifier = { index ->
@@ -399,6 +414,9 @@ fun HomeScreen(
                         item(key = row.key) {
                             MediaRowView(
                                 row = row,
+                                restoredIndex = if (position == restoredRow) restoredCard else -1,
+                                restore = restore,
+                                restoredFocus = restoredFocus,
                                 modifier = alignRow(index),
                                 firstItemModifier = if (position == 0) Modifier.focusRequester(firstFocus) else Modifier,
                                 imageUrl = { item ->
@@ -410,7 +428,10 @@ fun HomeScreen(
                                 },
                                 trackArt = tmdbOn,
                                 coverPosterUrl = { item -> continuePosterUrl(item, wideHeightPx, actions) },
-                                onFocus = { spot.focused = Spotlight.Media(it) },
+                                onFocus = { item, capture ->
+                                    focusedPosition.value = capture
+                                    spot.focused = Spotlight.Media(item)
+                                },
                                 onClick = openItem,
                                 onMenu = { menu = MenuTarget.Media(it, row.allowDismiss, row.queued) },
                             )
@@ -685,23 +706,40 @@ internal fun CardRow(
 @Composable
 private fun MediaRowView(
     row: HomeRow,
+    restoredIndex: Int,
+    restore: BrowsePosition?,
+    restoredFocus: FocusRequester,
     modifier: Modifier,
     firstItemModifier: Modifier,
     imageUrl: (EmbyItem) -> String?,
     trackArt: Boolean,
     coverPosterUrl: (EmbyItem) -> String?,
-    onFocus: (EmbyItem) -> Unit,
+    onFocus: (EmbyItem, () -> BrowsePosition) -> Unit,
     onClick: (EmbyItem) -> Unit,
     onMenu: (EmbyItem) -> Unit,
 ) {
+    val previous = restore?.takeIf { restoredIndex >= 0 && it.index == restoredIndex }
+    val scroll = rememberLazyListState(
+        initialFirstVisibleItemIndex = previous?.first ?: restoredIndex.coerceAtLeast(0),
+        initialFirstVisibleItemScrollOffset = previous?.offset ?: 0,
+    )
     CardRow(
         title = row.title,
+        state = scroll,
         subtitle = row.subtitle,
         gap = if (row.wide) CardSizes.WideGap else CardSizes.PosterGap,
         modifier = modifier,
     ) {
         itemsIndexed(row.items, key = { _, item -> item.id }) { index, item ->
-            val itemModifier = (if (index == 0) firstItemModifier else Modifier).menuKey { onMenu(item) }
+            val itemModifier = (if (index == 0) firstItemModifier else Modifier)
+                .then(if (index == restoredIndex) Modifier.focusRequester(restoredFocus) else Modifier)
+                .menuKey { onMenu(item) }
+            val focus = {
+                onFocus(item) {
+                    BrowsePosition(item.id, index, scroll.firstVisibleItemIndex.coerceAtMost(index),
+                        row.key, scroll.firstVisibleItemScrollOffset)
+                }
+            }
             if (trackArt) TrackOnScreen(item, probe = row.wide)
             if (row.wide) {
                 WideCard(
@@ -712,7 +750,7 @@ private fun MediaRowView(
                     onClick = { onClick(item) },
                     onLongClick = { onMenu(item) },
                     previewKey = "item:${item.id}",
-                    onFocused = { onFocus(item) },
+                    onFocused = focus,
                     modifier = itemModifier,
                 )
             } else {
@@ -722,7 +760,7 @@ private fun MediaRowView(
                     onClick = { onClick(item) },
                     onLongClick = { onMenu(item) },
                     previewKey = "item:${item.id}",
-                    onFocused = { onFocus(item) },
+                    onFocused = focus,
                     modifier = itemModifier,
                 )
             }

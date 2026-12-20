@@ -23,17 +23,24 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.explorew.firetvhome.HomeViewModel
 import io.github.explorew.firetvhome.SearchViewModel
+import io.github.explorew.firetvhome.core.BrowsePosition
 
 enum class Screen { HOME, DISCOVERY, SEARCH, SETTINGS, PHONE_LOGIN, MANUAL_LOGIN, PUSH_SETUP, TMDB }
 
 @Composable
-fun AppRoot(vm: HomeViewModel, homeSignal: Int) {
+fun AppRoot(vm: HomeViewModel, homeSignal: Int, position: BrowsePosition? = null) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val actions = remember(vm) { ViewModelHomeActions(vm, context) }
     val searchVm: SearchViewModel = viewModel()
     var returnToDiscovery by remember(homeSignal) { mutableStateOf(false) }
-    AppPages(homeSignal) { current, navigate ->
+    var restore by remember(homeSignal) { mutableStateOf(position.takeIf { homeSignal == 0 }) }
+    val start = if (restore != null && restore?.row == null) Screen.DISCOVERY else Screen.HOME
+    AppPages(homeSignal, start) { current, go ->
+        val navigate: (Screen) -> Unit = { target ->
+            restore = null
+            go(target)
+        }
         if (current == Screen.HOME) {
             DisposableEffect(vm) {
                 vm.homeVisible(true)
@@ -54,10 +61,11 @@ fun AppRoot(vm: HomeViewModel, homeSignal: Int) {
                 },
                 onOpenDiscovery = { navigate(Screen.DISCOVERY) },
                 restoreDiscovery = returnToDiscovery,
+                restore = restore,
                 onPhoneLogin = { navigate(Screen.PHONE_LOGIN) },
                 onManualLogin = { navigate(Screen.MANUAL_LOGIN) },
             )
-            Screen.DISCOVERY -> DiscoveryRoute(vm, state, actions) {
+            Screen.DISCOVERY -> DiscoveryRoute(vm, state, actions, restore) {
                 returnToDiscovery = true
                 navigate(Screen.HOME)
             }
@@ -97,9 +105,9 @@ fun AppRoot(vm: HomeViewModel, homeSignal: Int) {
 }
 
 @Composable
-internal fun AppPages(homeSignal: Int, content: @Composable (Screen, (Screen) -> Unit) -> Unit) {
+internal fun AppPages(homeSignal: Int, initial: Screen = Screen.HOME, content: @Composable (Screen, (Screen) -> Unit) -> Unit) {
     // Reset navigation on Home in the same composition, before drawing a stale page.
-    var screen by rememberSaveable(homeSignal) { mutableStateOf(Screen.HOME) }
+    var screen by rememberSaveable(homeSignal) { mutableStateOf(if (homeSignal == 0) initial else Screen.HOME) }
 
     // No background here: every screen paints its own, so this would be one more full-screen
     // fill per frame for nothing.

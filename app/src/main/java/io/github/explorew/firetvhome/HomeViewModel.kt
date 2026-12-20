@@ -26,6 +26,9 @@ import io.github.explorew.firetvhome.emby.EmbyException
 import io.github.explorew.firetvhome.emby.EmbyItem
 import io.github.explorew.firetvhome.emby.Recommendations
 import io.github.explorew.firetvhome.core.PushQueue
+import io.github.explorew.firetvhome.core.BrowsePosition
+import io.github.explorew.firetvhome.core.DetailReturn
+import io.github.explorew.firetvhome.core.sha256
 import io.github.explorew.firetvhome.core.Premieres
 import io.github.explorew.firetvhome.push.HubClient
 import io.github.explorew.firetvhome.push.HubConfig
@@ -104,7 +107,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private var resumed = false
     private var onHome = false
     private var rowsReady = false
-    private var returningFromDetails = false
+    internal var returningFromDetails = false
+        private set
     @Volatile private var lastInteraction = 0L
 
     private val _state = MutableStateFlow(
@@ -144,6 +148,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         resumed = true
         if (!returningFromDetails) enterHome()
         returningFromDetails = false
+        if (prefs.detailReturn != null) prefs.detailReturn = null
         val now = SystemClock.elapsedRealtime()
         if (now - lastAppsRefresh > APPS_TTL_MS) refreshApps(force = false)
         if (now - lastRowsRefresh > ROWS_TTL_MS) refreshRows()
@@ -253,7 +258,29 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         schedulePremieres()
     }
 
-    fun openingDetails() { returningFromDetails = true }
+    private fun returnOwner() =
+        sha256(listOf(prefs.embyServer, prefs.embyServerId, prefs.embyUserId).joinToString("\u0000"))
+
+    private fun boot() = android.provider.Settings.Global.getInt(
+        getApplication<Application>().contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1,
+    )
+
+    internal fun openingDetails(position: BrowsePosition? = null) {
+        returningFromDetails = true
+        // apply() schedules the small write once, never during navigation or playback.
+        prefs.detailReturn = position?.let {
+            EmbyClient.json.encodeToString(DetailReturn(it, returnOwner(), boot(), prefs.discoverySelection))
+        }
+    }
+
+    internal fun recoverDetails(): BrowsePosition? {
+        val text = prefs.detailReturn ?: return null
+        if (!prefs.isLoggedIn) return null
+        return runCatching {
+            EmbyClient.json.decodeFromString<DetailReturn>(text)
+                .restore(returnOwner(), boot(), prefs.discoverySelection)
+        }.getOrNull()?.also { returningFromDetails = true }
+    }
 
     fun recordInteraction() { lastInteraction = SystemClock.elapsedRealtime() }
 
@@ -517,6 +544,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun login(server: String, username: String, password: String): String? = try {
         emby.login(server, username, password)
         withContext(Dispatchers.Main.immediate) {
+            prefs.detailReturn = null
             discovery.clear()
             rowsJob?.cancel()
             clearPremieres()

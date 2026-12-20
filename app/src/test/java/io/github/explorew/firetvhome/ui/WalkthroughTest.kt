@@ -596,7 +596,7 @@ class WalkthroughTest {
         override fun thumbUrl(item: EmbyItem, widthPx: Int) = art("thumb", item.id) ?: art("backdrop", item.id)
         override fun backdropUrl(item: EmbyItem, widthPx: Int) = art("backdrop", item.id)
         override fun logoUrl(item: EmbyItem, heightPx: Int) = art("logo", item.id)
-        override fun openItem(item: EmbyItem) = true
+        override fun openItem(item: EmbyItem, position: io.github.explorew.firetvhome.core.BrowsePosition?) = true
         override fun openApp(app: AppEntry) = true
         override fun openSystemSettings() = true
         override fun isPinned(packageName: String) = packageName == "media" || packageName == "video"

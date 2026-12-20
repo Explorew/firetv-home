@@ -30,6 +30,10 @@ class MainActivity : ComponentActivity() {
 
     // Explicit ADB diagnostics only. No titles, provider IDs, user data or routine log output.
     override fun dump(prefix: String, fd: FileDescriptor?, writer: PrintWriter, args: Array<String>?) {
+        if (args?.contains("--detail-sources") == true) {
+            writer.println(prefix + vm.discovery.detailSources())
+            return
+        }
         if (args?.contains("--chart-gaps") != true) {
             super.dump(prefix, fd, writer, args)
             return
@@ -45,9 +49,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val position = vm.recoverDetails()
+        if (position != null) android.util.Log.d("DetailReturn", "restore saved position")
         setContent {
             FireTvHomeTheme {
-                AppRoot(vm = vm, homeSignal = homeSignal.intValue)
+                AppRoot(vm = vm, homeSignal = homeSignal.intValue, position = position)
             }
         }
         val filter = IntentFilter().apply {
@@ -71,6 +77,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // Emby is a separate task. Keep the live composition on the first Home back.
+        // A subsequent press inside this activity still takes the normal returnToHome path.
+        val home = intent.getBooleanExtra(EXTRA_FROM_HOME_BUTTON, false) || intent.hasCategory(Intent.CATEGORY_HOME)
+        if (home && vm.returningFromDetails) {
+            android.util.Log.d("DetailReturn", "keep current page")
+            return
+        }
         returnToHome()
     }
 

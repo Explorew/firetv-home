@@ -6,6 +6,7 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.flow.Flow
 import io.github.explorew.firetvhome.HomeViewModel
+import io.github.explorew.firetvhome.core.BrowsePosition
 import io.github.explorew.firetvhome.data.AppEntry
 import io.github.explorew.firetvhome.data.AppsRepository
 import io.github.explorew.firetvhome.data.Prefs
@@ -18,7 +19,7 @@ interface HomeActions {
     fun thumbUrl(item: EmbyItem, widthPx: Int): String?
     fun backdropUrl(item: EmbyItem, widthPx: Int): String?
     fun logoUrl(item: EmbyItem, heightPx: Int): String?
-    fun openItem(item: EmbyItem): Boolean
+    fun openItem(item: EmbyItem, position: BrowsePosition? = null): Boolean
     fun openApp(app: AppEntry): Boolean
     fun openSystemSettings(): Boolean
     fun isPinned(packageName: String): Boolean
@@ -50,12 +51,12 @@ class ViewModelHomeActions(private val vm: HomeViewModel, private val context: C
     override fun thumbUrl(item: EmbyItem, widthPx: Int) = if (item.isPlaceholder) null else vm.emby.thumbUrl(item, widthPx)
     override fun backdropUrl(item: EmbyItem, widthPx: Int) = if (item.isPlaceholder) null else vm.emby.backdropUrl(item, widthPx)
     override fun logoUrl(item: EmbyItem, heightPx: Int) = if (item.isPlaceholder) null else vm.emby.logoUrl(item, heightPx)
-    override fun openItem(item: EmbyItem): Boolean {
+    override fun openItem(item: EmbyItem, position: BrowsePosition?): Boolean {
         if (item.isPlaceholder) {
             vm.openPlaceholder(item)
             return true
         }
-        return EmbyLauncher.open(context, item, prefs).also { if (it) vm.openingDetails() }
+        return EmbyLauncher.open(context, item, prefs).also { if (it) vm.openingDetails(position) }
     }
     override fun openApp(app: AppEntry) = AppsRepository.launch(context, app.packageName)
     override fun openSystemSettings() = AppsRepository.openSystemSettings(context)

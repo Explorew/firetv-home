@@ -54,6 +54,7 @@ import androidx.tv.material3.Text
 import io.github.explorew.firetvhome.HomeState
 import io.github.explorew.firetvhome.HomeViewModel
 import io.github.explorew.firetvhome.core.Discovery
+import io.github.explorew.firetvhome.core.BrowsePosition
 import io.github.explorew.firetvhome.core.DiscoveryBoard
 import io.github.explorew.firetvhome.core.DiscoveryEntry
 import io.github.explorew.firetvhome.core.FilmChart
@@ -84,11 +85,12 @@ internal val Compass by lazy {
 }
 
 @Composable
-internal fun DiscoveryRoute(vm: HomeViewModel, state: HomeState, actions: HomeActions, onBack: () -> Unit) {
+internal fun DiscoveryRoute(vm: HomeViewModel, state: HomeState, actions: HomeActions, restore: BrowsePosition?, onBack: () -> Unit) {
     val catalog = vm.discovery
     val shelves by catalog.shelves.collectAsStateWithLifecycle()
     val dates by catalog.dates.collectAsStateWithLifecycle()
     var board by rememberSaveable { mutableStateOf(catalog.selection) }
+    var resume by remember { mutableStateOf(restore) }
     var retry by remember(board.key) { mutableIntStateOf(0) }
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(catalog) { catalog.readDates() }
@@ -99,8 +101,9 @@ internal fun DiscoveryRoute(vm: HomeViewModel, state: HomeState, actions: HomeAc
     }
     val shelf = remember(board, shelves[board.key]) { shelves[board.key]?.filtered(board) ?: Shelf(loading = true) }
     DiscoveryScreen(
-        board, shelf, state.showBackdrops, actions,
+        board, shelf, state.showBackdrops, actions, restore = resume,
         onBoard = {
+            resume = null
             catalog.selection = it
             board = it
             Log.d("Discovery", "apply ${it.source} ${it.board}")
@@ -128,12 +131,17 @@ internal fun DiscoveryScreen(
     onRetry: () -> Unit,
     onBack: () -> Unit,
     dates: Map<MovieSource, String> = emptyMap(),
+    restore: BrowsePosition? = null,
 ) {
     val live = LocalPreviewImages.current == null
     val preview = LocalPreviewFocus.current
     val context = LocalContext.current
     val posterPx = with(LocalDensity.current) { CardSizes.PosterHeight.roundToPx() }
-    val entries = shelf.entries
+    // A restored page may start with an empty shelf or a partial batch. Never clamp a
+    // pending position to the first batch. Resolve once the target or final result arrives.
+    val entries = if (restore != null && shelf.loading && shelf.entries.none { it.item.id == restore.itemId }) {
+        emptyList()
+    } else shelf.entries
     val heading = remember { FocusRequester() }
     val home = remember { FocusRequester() }
     val previewPicker = LocalPreviewMenu.current == "boards"
@@ -141,19 +149,20 @@ internal fun DiscoveryScreen(
     var openedFromHeader by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<EmbyItem?>(null) }
     val memory = remember(board) { FocusMemory() }
-    val remembered = rememberSaveable(board) { mutableIntStateOf(0) }
-    val first = remember(board) {
+    val first = remember(board, entries.isEmpty()) {
         entries.indexOfFirst { preview == "item:${it.item.id}" }.takeIf { it >= 0 }
-            ?: Snapshot.withoutReadObservation { remembered.intValue }
+            ?: restore?.resolve(entries.map { it.item.id })?.coerceAtLeast(0) ?: 0
     }
+    val remembered = remember(board, entries.isEmpty()) { mutableIntStateOf(first) }
+    val top = remember(board, entries.isEmpty()) { mutableIntStateOf(restore?.gridTop(first, entries.size) ?: 0) }
     // Stable requesters for all indices, including a partially filled final row.
     val cards = remember(board) { List(FilmChart.SIZE) { FocusRequester() } }
     val emptyButton = remember { FocusRequester() }
     val current = remember(board) { mutableStateOf(entries.getOrNull(first)) }
     val settled = remember { mutableStateOf(current.value) }
-    val openItem: (EmbyItem) -> Unit = remember(actions) {
+    val openItem: (EmbyItem) -> Unit = remember(actions, remembered, top) {
         { item ->
-            if (!actions.openItem(item)) {
+            if (!actions.openItem(item, BrowsePosition(item.id, remembered.intValue, top.intValue))) {
                 Toast.makeText(context, "没找到 Emby 客户端，请在设置里选择一个", Toast.LENGTH_LONG).show()
             }
         }
@@ -225,7 +234,7 @@ internal fun DiscoveryScreen(
             key(board) {
                 if (entries.isNotEmpty()) {
                     PosterGrid(
-                        entries, first, cards, heading, posterPx, actions,
+                        entries, top, cards, heading, posterPx, actions,
                         onFocus = { index ->
                             if (index in entries.indices) {
                                 remembered.intValue = index
@@ -304,7 +313,7 @@ internal fun DiscoveryScreen(
 @Composable
 private fun PosterGrid(
     entries: List<DiscoveryEntry>,
-    initial: Int,
+    first: MutableIntState,
     cards: List<FocusRequester>,
     heading: FocusRequester,
     posterPx: Int,
@@ -314,7 +323,6 @@ private fun PosterGrid(
     onMenu: (EmbyItem) -> Unit,
 ) {
     val rows = (entries.size + Discovery.COLUMNS - 1) / Discovery.COLUMNS
-    val first = remember { mutableIntStateOf(Discovery.firstRow(0, initial, entries.size)) }
     val state = rememberLazyListState(initialFirstVisibleItemIndex = Snapshot.withoutReadObservation { first.intValue })
     val scope = rememberCoroutineScope()
     val alignment = remember(state, scope) { HomeRowAlignment(state, scope) }

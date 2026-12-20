@@ -92,6 +92,10 @@ class Prefs(context: Context) {
         get() = sp.getString("discovery_selection", null)
         set(value) = sp.edit().putString("discovery_selection", value).apply()
 
+    internal var detailReturn: String?
+        get() = sp.getString("detail_return", null)
+        set(value) = sp.edit().putString("detail_return", value).apply()
+
     var recommendationsJson: String?
         get() = sp.getString("rec_json", null)
         set(value) = sp.edit().putString("rec_json", value).apply()
@@ -138,6 +142,7 @@ class Prefs(context: Context) {
             .remove("premieres_json")
             .remove("dismissed_ids")
             .remove("discovery_selection")
+            .remove("detail_return")
             .apply()
     }
 

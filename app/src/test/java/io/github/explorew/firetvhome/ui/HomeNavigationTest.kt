@@ -21,6 +21,27 @@ import org.junit.Test
 class HomeNavigationTest {
     @get:Rule val paparazzi = Paparazzi()
 
+    @Test fun coldReturnStartsOnDiscoveryAndTheNextHomeGoesHome() {
+        val view = ComposeView(paparazzi.context)
+        val entries = mutableListOf<Screen>()
+        view.setContent {
+            var home by remember { mutableIntStateOf(0) }
+            AppPages(home, Screen.DISCOVERY) { screen, _ ->
+                DisposableEffect(screen) {
+                    entries.add(screen)
+                    onDispose { }
+                }
+                Box(Modifier.size(20.dp))
+            }
+            LaunchedEffect(Unit) {
+                repeat(3) { withFrameNanos { } }
+                home++
+            }
+        }
+        paparazzi.gif(view, end = 600, fps = 20)
+        assertEquals(listOf(Screen.DISCOVERY, Screen.HOME), entries)
+    }
+
     @Test fun homeReturnsFromSearchAndAnotherPressKeepsTheSameComposition() {
         val view = ComposeView(paparazzi.context)
         val entries = mutableListOf<Screen>()
