@@ -397,7 +397,11 @@ fun HomeScreen(
                                 modifier = alignRow(index),
                                 firstItemModifier = if (position == 0) Modifier.focusRequester(firstFocus) else Modifier,
                                 imageUrl = { item ->
-                                    if (row.wide) TmdbArt.cardUrl(item, widePx) else actions.posterUrl(item, posterPx)
+                                    when {
+                                        row.wide -> TmdbArt.cardUrl(item, widePx)
+                                        row.key == RowKind.PREMIERES.name -> continuePosterUrl(item, posterPx, actions)
+                                        else -> actions.posterUrl(item, posterPx)
+                                    }
                                 },
                                 trackArt = tmdbOn,
                                 coverPosterUrl = { item -> continuePosterUrl(item, wideHeightPx, actions) },
@@ -562,7 +566,8 @@ private fun Facts(facts: List<String>) {
     if (facts.isEmpty()) return
     Row(Modifier.padding(top = 9.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         facts.forEach { fact ->
-            Text(fact, style = TvType.Facts, color = FactsColor, maxLines = 1)
+            // A year uses Latin digits while the other facts often use a CJK fallback font.
+            Text(fact, modifier = Modifier.alignByBaseline(), style = TvType.Facts, color = FactsColor, maxLines = 1)
         }
     }
 }
@@ -1049,7 +1054,7 @@ private fun homeRows(rows: List<MediaRow>): List<HomeRow> {
             subtitle = row.subtitle,
             items = row.items,
             wide = false,
-            allowDismiss = row.kind == RowKind.RECOMMENDED || row.kind == RowKind.LATEST,
+            allowDismiss = row.kind == RowKind.RECOMMENDED || row.kind == RowKind.PREMIERES,
         )
     }
     return out

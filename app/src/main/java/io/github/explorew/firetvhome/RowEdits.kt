@@ -32,7 +32,7 @@ object RowEdits {
 
     /** Watched items leave "continue", "next up" and "recommended"; unwatched ones just update. */
     fun setPlayed(rows: List<MediaRow>, item: EmbyItem, played: Boolean): List<MediaRow> {
-        val leaving = setOf(RowKind.RESUME, RowKind.NEXT_UP, RowKind.RECOMMENDED)
+        val leaving = setOf(RowKind.RESUME, RowKind.NEXT_UP, RowKind.RECOMMENDED, RowKind.PREMIERES)
         return dropEmpty(
             rows.map { row ->
                 if (played && row.kind in leaving) {
@@ -50,8 +50,8 @@ object RowEdits {
 
     /** "Not interested": gone from discovery rows, including other episodes of the same show. */
     fun dismiss(rows: List<MediaRow>, item: EmbyItem): List<MediaRow> {
-        val discovery = setOf(RowKind.RECOMMENDED, RowKind.LATEST)
-        val show = item.seriesId
+        val discovery = setOf(RowKind.RECOMMENDED, RowKind.PREMIERES)
+        val show = item.seriesId ?: item.id.takeIf { item.type == "Series" }
         return dropEmpty(
             rows.map { row ->
                 if (row.kind in discovery) {

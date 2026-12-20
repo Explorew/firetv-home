@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +33,12 @@ fun AppRoot(vm: HomeViewModel, homeSignal: Int) {
     val actions = remember(vm) { ViewModelHomeActions(vm, context) }
     val searchVm: SearchViewModel = viewModel()
     AppPages(homeSignal) { current, navigate ->
+        if (current == Screen.HOME) {
+            DisposableEffect(vm) {
+                vm.homeVisible(true)
+                onDispose { vm.homeVisible(false) }
+            }
+        }
         when (current) {
             Screen.HOME -> HomeScreen(
                 state = state,

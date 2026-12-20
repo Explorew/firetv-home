@@ -92,6 +92,11 @@ class Prefs(context: Context) {
         get() = sp.getString("rec_json", null)
         set(value) = sp.edit().putString("rec_json", value).apply()
 
+    /** The last successful selection, including an empty result, for the next home visit. */
+    var premieresJson: String?
+        get() = sp.getString("premieres_json", null)
+        set(value) = sp.edit().putString("premieres_json", value).apply()
+
     var recommendationsTime: Long
         get() = sp.getLong("rec_time", 0L)
         set(value) = sp.edit().putLong("rec_time", value).apply()
@@ -126,6 +131,8 @@ class Prefs(context: Context) {
             .remove("emby_server_id")
             .remove("rec_json")
             .remove("rec_time")
+            .remove("premieres_json")
+            .remove("dismissed_ids")
             .apply()
     }
 

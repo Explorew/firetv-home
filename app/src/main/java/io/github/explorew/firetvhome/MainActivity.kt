@@ -64,7 +64,13 @@ class MainActivity : ComponentActivity() {
     }
 
     internal fun returnToHome() {
+        vm.enterHome()
         homeSignal.intValue++
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        vm.recordInteraction()
     }
 
     override fun onResume() {
@@ -75,6 +81,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        vm.onPause()
         HomeRedirectService.onHomeHidden(this)
         super.onPause()
     }

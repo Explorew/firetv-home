@@ -1,5 +1,8 @@
 package io.github.explorew.firetvhome.emby
 
+import android.net.Uri
+import io.github.explorew.firetvhome.core.Premieres
+
 import io.github.explorew.firetvhome.BuildConfig
 import io.github.explorew.firetvhome.core.Recommender
 import io.github.explorew.firetvhome.core.ServerUrl
@@ -81,6 +84,8 @@ class EmbyClient(
                 .build()
             val body = execute(request, isLogin = true)
             val result = decode<AuthResult>(body)
+            if (server != prefs.embyServer || result.user.id != prefs.embyUserId) prefs.dismissedIds = emptyList()
+            prefs.premieresJson = null
             prefs.embyServer = server
             prefs.embyUserId = result.user.id
             prefs.embyUserName = result.user.name.ifBlank { username.trim() }
@@ -111,13 +116,25 @@ class EmbyClient(
         listFields + mapOf("UserId" to userId, "Limit" to "$limit"),
     )
 
-    suspend fun latest(limit: Int = 24): List<EmbyItem> {
-        val body = get(
-            "/emby/Users/$userId/Items/Latest",
-            listFields + mapOf("Limit" to "$limit", "GroupItems" to "true"),
+    suspend fun recentPremieres(type: String, from: String, until: String): List<EmbyItem> {
+        require(type == "Season" || type == "Series")
+        val params = mutableMapOf(
+            "Recursive" to "true", "IncludeItemTypes" to type, "Limit" to "60",
+            "SortBy" to "PremiereDate", "SortOrder" to "Descending",
+            "MinPremiereDate" to "${from}T00:00:00Z", "MaxPremiereDate" to "${until}T23:59:59Z",
         )
-        return decode<List<EmbyItem>>(body)
+        // A season often has no score even when its parent series does.
+        if (type == "Series") params["MinCommunityRating"] = Premieres.MIN_SCORE.toString()
+        return items("/emby/Users/$userId/Items", listFields + params)
     }
+
+    suspend fun seasonOpening(seriesId: String, season: Int): List<EmbyItem> = items(
+        "/emby/Shows/${Uri.encode(seriesId)}/Episodes",
+        listFields + mapOf(
+            "UserId" to userId, "Season" to season.toString(), "IsUnaired" to "false",
+            "IsPlaceHolder" to "false", "MediaTypes" to "Video", "Limit" to "3",
+        ),
+    )
 
     // ---- search ---------------------------------------------------------------------
 

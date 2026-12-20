@@ -28,6 +28,7 @@ data class UserData(
     @SerialName("Played") val played: Boolean = false,
     @SerialName("PlayedPercentage") val playedPercentage: Double? = null,
     @SerialName("IsFavorite") val isFavorite: Boolean = false,
+    @SerialName("PlaybackPositionTicks") val playbackPositionTicks: Long = 0,
 )
 
 @Immutable
@@ -56,7 +57,17 @@ data class EmbyItem(
     @SerialName("UserData") val userData: UserData? = null,
     /** Ids at metadata sites, e.g. {"Tmdb": "603", "Imdb": "tt0133093"}; used to find TMDb art. */
     @SerialName("ProviderIds") val providerIds: Map<String, String> = emptyMap(),
+    @SerialName("PremiereDate") val premiereDate: String? = null,
+    @SerialName("LocationType") val locationType: String? = null,
+    @SerialName("IsMissing") val missing: Boolean = false,
+    @SerialName("IsVirtualItem") val virtual: Boolean = false,
+    @SerialName("IsPlaceHolder") val placeholder: Boolean = false,
+    @SerialName("MediaSourceCount") val sourceCount: Int? = null,
 ) {
+    val unavailable: Boolean get() = missing || virtual || placeholder || sourceCount == 0 ||
+        locationType == "Virtual" || locationType == "Offline" ||
+        (sourceCount == null && locationType !in listOf("FileSystem", "Remote"))
+
     val isEpisode: Boolean get() = type == "Episode"
 
     val isFavorite: Boolean get() = userData?.isFavorite == true

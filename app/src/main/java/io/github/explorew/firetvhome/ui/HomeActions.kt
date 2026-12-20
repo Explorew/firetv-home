@@ -55,7 +55,7 @@ class ViewModelHomeActions(private val vm: HomeViewModel, private val context: C
             vm.openPlaceholder(item)
             return true
         }
-        return EmbyLauncher.open(context, item, prefs)
+        return EmbyLauncher.open(context, item, prefs).also { if (it) vm.openingDetails() }
     }
     override fun openApp(app: AppEntry) = AppsRepository.launch(context, app.packageName)
     override fun openSystemSettings() = AppsRepository.openSystemSettings(context)
@@ -71,6 +71,7 @@ class ViewModelHomeActions(private val vm: HomeViewModel, private val context: C
     override fun openSeries(item: EmbyItem): Boolean {
         val seriesId = item.seriesId ?: return false
         return EmbyLauncher.open(context, item.copy(id = seriesId, type = "Series"), prefs)
+            .also { if (it) vm.openingDetails() }
     }
     override fun openAppInfo(app: AppEntry) = AppsRepository.openAppInfo(context, app.packageName)
     override fun uninstall(app: AppEntry) = AppsRepository.uninstall(context, app.packageName)

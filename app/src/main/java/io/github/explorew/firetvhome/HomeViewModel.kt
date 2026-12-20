@@ -4,6 +4,12 @@ import android.app.Application
 import android.content.Context
 import android.os.SystemClock
 import androidx.compose.runtime.Immutable
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
+import io.github.explorew.firetvhome.ui.CardSizes
+import kotlin.math.roundToInt
+import kotlinx.coroutines.ensureActive
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.explorew.firetvhome.data.AppEntry
@@ -16,6 +22,7 @@ import io.github.explorew.firetvhome.emby.EmbyException
 import io.github.explorew.firetvhome.emby.EmbyItem
 import io.github.explorew.firetvhome.emby.Recommendations
 import io.github.explorew.firetvhome.core.PushQueue
+import io.github.explorew.firetvhome.core.Premieres
 import io.github.explorew.firetvhome.push.HubClient
 import io.github.explorew.firetvhome.push.HubConfig
 import io.github.explorew.firetvhome.push.PushRepository
@@ -35,12 +42,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 
-enum class RowKind { QUEUE, RESUME, NEXT_UP, FAVORITES, RECOMMENDED, LATEST }
+enum class RowKind {
+    QUEUE, RESUME, NEXT_UP, FAVORITES, RECOMMENDED,
+    @SerialName("LATEST") PREMIERES, // Read old caches without discarding the other rows.
+}
 
 @Immutable
 @Serializable
@@ -49,6 +62,7 @@ data class MediaRow(
     val title: String,
     val items: List<EmbyItem>,
     val subtitle: String? = null,
+    val matchedAt: Long? = null,
 )
 
 @Immutable
@@ -77,6 +91,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     val emby = EmbyClient(prefs)
     val push = PushRepository(app, emby)
 
+    private var prepared = if (prefs.isLoggedIn) loadPrepared() else null
+    private var resumed = false
+    private var onHome = false
+    private var rowsReady = false
+    private var returningFromDetails = false
+    @Volatile private var lastInteraction = 0L
+
     private val _state = MutableStateFlow(
         HomeState(
             loggedIn = prefs.isLoggedIn,
@@ -95,6 +116,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     val messages: SharedFlow<String> = _messages
 
     private var rowsJob: Job? = null
+    private var premieresJob: Job? = null
+    private var nextPremieresAttempt = 0L
+    private val cacheWrite = Mutex()
     private var pushJob: Job? = null
     private var updateJob: Job? = null
     private var lastRowsRefresh = 0L
@@ -108,11 +132,15 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Called every time the home screen comes back to the front. */
     fun onResume() {
+        resumed = true
+        if (!returningFromDetails) enterHome()
+        returningFromDetails = false
         val now = SystemClock.elapsedRealtime()
         if (now - lastAppsRefresh > APPS_TTL_MS) refreshApps(force = false)
         if (now - lastRowsRefresh > ROWS_TTL_MS) refreshRows()
         if (now - lastUpdateCheck > UPDATE_TTL_MS) checkForUpdate(force = false)
         syncPush()
+        schedulePremieres()
     }
 
     // ---- apps -------------------------------------------------------------------------
@@ -157,7 +185,6 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             val nextUp = async { attempt { emby.nextUp() } }
             val favorites = async { attempt { emby.favorites() } }
             val recommended = async { attempt { cachedRecommendations(forceRecommendations) } }
-            val latest = async { attempt { emby.latest() } }
             val queue = async { attempt { push.rowItems() to push.subtitle() } }
             val dismissed = prefs.dismissedIds.toSet()
 
@@ -170,7 +197,6 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 Triple(RowKind.NEXT_UP, "接着看下一集", nextUp.await().map { list -> list.filter { it.id !in resumeIds } }),
                 Triple(RowKind.FAVORITES, RowEdits.FAVORITES_TITLE, favorites.await()),
                 Triple(RowKind.RECOMMENDED, "为你推荐", rec.map { r -> r.items.filterNot { it.id in dismissed } }),
-                Triple(RowKind.LATEST, "最近添加", latest.await().map { list -> list.filterNot { it.id in dismissed } }),
             )
             val rows = results.mapNotNull { (kind, title, result) ->
                 result.getOrNull()?.distinctBy { it.id }?.takeIf { it.isNotEmpty() }?.let { items ->
@@ -189,13 +215,140 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 current.copy(
                     loadingRows = false,
                     // Keep the last good rows on screen if everything failed (e.g. network blip).
-                    rows = if (allFailed) current.rows else listOfNotNull(queueRow) + rows,
+                    rows = withCachedPremieres(if (allFailed) current.rows else listOfNotNull(queueRow) + rows, current.rows),
                     rowsError = if (allFailed || rows.isEmpty()) firstError else null,
                 )
             }
-            if (!allFailed) saveCachedRows(_state.value.rows)
+            if (!allFailed) {
+                rowsReady = true
+                saveCachedRows(_state.value.rows)
+                schedulePremieres()
+            }
             if (firstError != null) Diagnostics.log("Emby：$firstError")
         }
+    }
+
+    /** Re-entering home adopts the last complete selection. A normal detail Back keeps its place. */
+    fun enterHome() {
+        returningFromDetails = false
+        val ready = prepared ?: return
+        val before = _state.value.rows
+        _state.update { state ->
+            val rows = Premieres.merge(state.rows, ready, prefs.dismissedIds, System.currentTimeMillis())
+            if (rows == state.rows) state else state.copy(rows = rows)
+        }
+        if (before !== _state.value.rows) {
+            val count = _state.value.rows.firstOrNull { it.kind == RowKind.PREMIERES }?.items?.size ?: 0
+            android.util.Log.i("PremiereStats", "shown=$count")
+        }
+        schedulePremieres()
+    }
+
+    fun openingDetails() { returningFromDetails = true }
+
+    fun recordInteraction() { lastInteraction = SystemClock.elapsedRealtime() }
+
+    fun homeVisible(visible: Boolean) {
+        onHome = visible
+        if (visible) schedulePremieres() else premieresJob?.cancel()
+    }
+
+    fun onPause() {
+        resumed = false
+        premieresJob?.cancel()
+    }
+
+    private fun withCachedPremieres(base: List<MediaRow>, cached: List<MediaRow>): List<MediaRow> =
+        Premieres.merge(base, cached.firstOrNull { it.kind == RowKind.PREMIERES }, prefs.dismissedIds, System.currentTimeMillis())
+
+    private fun loadPrepared(): MediaRow? = runCatching {
+        prefs.premieresJson?.let { EmbyClient.json.decodeFromString<MediaRow>(it) }
+    }.getOrNull()
+
+    private fun prepare(row: MediaRow) {
+        prepared = row
+        prefs.premieresJson = EmbyClient.json.encodeToString(row)
+    }
+
+    private suspend fun awaitIdle() {
+        while (true) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            val remaining = lastInteraction + 2500L - SystemClock.elapsedRealtime()
+            if (remaining <= 0L) return
+            delay(remaining)
+        }
+    }
+
+    private fun schedulePremieres() {
+        if (!resumed || !onHome || !prefs.isLoggedIn || _state.value.loadingRows || !rowsReady ||
+            premieresJob?.isActive == true || SystemClock.elapsedRealtime() < nextPremieresAttempt ||
+            !Premieres.due(prepared, System.currentTimeMillis())) return
+        val session = prefs.embyToken
+        premieresJob = viewModelScope.launch {
+            delay(2500)
+            awaitIdle()
+            if (session != prefs.embyToken || _state.value.loadingRows) return@launch
+            val start = SystemClock.elapsedRealtime()
+            nextPremieresAttempt = start + 60_000L
+            val hidden = Premieres.hidden(_state.value.rows, prefs.dismissedIds)
+            val result = attempt {
+                kotlinx.coroutines.withTimeoutOrNull(45_000L) {
+                    withContext(Dispatchers.IO) {
+                        suspend fun ready() {
+                            awaitIdle()
+                            check(session == prefs.embyToken)
+                        }
+                        Premieres.select(
+                            System.currentTimeMillis(), hidden,
+                            recent = { type, from, until -> ready(); emby.recentPremieres(type, from, until) },
+                            parents = { ids -> ready(); emby.itemsByIds(ids) },
+                            opening = { id, season -> ready(); emby.seasonOpening(id, season) },
+                        )
+                    }
+                } ?: error("timeout")
+            }.getOrElse {
+                nextPremieresAttempt = SystemClock.elapsedRealtime() + 30 * 60_000L
+                Diagnostics.log("近期剧集暂不可用，保留有效缓存")
+                android.util.Log.i("PremiereStats", "refreshFailed=1")
+                return@launch
+            }
+            if (session != prefs.embyToken) return@launch
+            val now = System.currentTimeMillis()
+            val blocked = prefs.dismissedIds.toSet()
+            val picks = result.items.filterNot { it.id in blocked || it.seriesId in blocked }
+            val row = MediaRow(RowKind.PREMIERES, Premieres.TITLE, picks, matchedAt = now)
+            prepare(row)
+            val elapsed = SystemClock.elapsedRealtime() - start
+            Diagnostics.log("近期剧集已准备 ${picks.size} 部，用时 ${elapsed}ms")
+            android.util.Log.i("PremiereStats", "candidates=${result.candidates} checked=${result.checked} " +
+                "new=${picks.count { it.seasonNumber == 1 }} returning=${picks.count { (it.seasonNumber ?: 0) > 1 }} ms=$elapsed")
+            warmPosters(picks)
+        }
+    }
+
+    private suspend fun warmPosters(items: List<EmbyItem>) {
+        val app = getApplication<Application>()
+        val density = app.resources.displayMetrics.density
+        val height = (CardSizes.PosterHeight.value * density).roundToInt()
+        val width = (CardSizes.PosterWidth.value * density).roundToInt()
+        var ready = 0
+        val start = SystemClock.elapsedRealtime()
+        for (item in items.take(4)) {
+            awaitIdle()
+            if (item.seriesPrimaryImageTag.isNullOrBlank()) continue
+            val url = emby.posterUrl(item, height) ?: continue
+            val request = ImageRequest.Builder(app).data(url).size(width, height).build()
+            if (attempt { app.imageLoader.execute(request) }.getOrNull() is SuccessResult) ready++
+        }
+        android.util.Log.i("PremiereStats", "posters=$ready ms=${SystemClock.elapsedRealtime()-start}")
+    }
+
+    private fun clearPremieres() {
+        premieresJob?.cancel()
+        nextPremieresAttempt = 0L
+        prepared = null
+        rowsReady = false
+        _state.update { state -> state.copy(rows = state.rows.filterNot { it.kind == RowKind.PREMIERES }) }
     }
 
     private suspend fun cachedRecommendations(force: Boolean): Recommendations {
@@ -237,6 +390,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 emby.setPlayed(item.id, played)
+                if (played) prepared?.let { row ->
+                    val remaining = row.items.filterNot { it.id == item.id || it.seriesId == item.id }
+                    if (remaining.size < row.items.size) prepare(row.copy(items = remaining))
+                }
                 // Give the server a moment, then pick up the new "next episode".
                 delay(1500)
                 refreshRows()
@@ -310,7 +467,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val subtitle = push.subtitle()
         _state.update { current ->
             val others = current.rows.filterNot { it.kind == RowKind.QUEUE }
-            current.copy(rows = listOfNotNull(queueRow(items, subtitle)) + others)
+            current.copy(rows = withCachedPremieres(listOfNotNull(queueRow(items, subtitle)) + others, others))
         }
         saveCachedRows(_state.value.rows)
     }
@@ -325,6 +482,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun login(server: String, username: String, password: String): String? = try {
         emby.login(server, username, password)
+        withContext(Dispatchers.Main.immediate) {
+            rowsJob?.cancel()
+            clearPremieres()
+            saveCachedRows(emptyList())
+        }
         SearchIndex.clear(getApplication())
         Diagnostics.log("Emby 登录成功：${prefs.embyUserName} @ ${prefs.embyServer}")
         _state.update {
@@ -349,6 +511,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun logout() {
         rowsJob?.cancel()
+        clearPremieres()
         viewModelScope.launch {
             emby.logout()
             prefs.clearEmbySession()
@@ -423,14 +586,18 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadCachedRows(): List<MediaRow> = runCatching {
         val json = getApplication<Application>().openFileInput(ROWS_CACHE).bufferedReader().use { it.readText() }
-        EmbyClient.json.decodeFromString<List<MediaRow>>(json)
-    }.getOrDefault(emptyList())
+        val cached = EmbyClient.json.decodeFromString<List<MediaRow>>(json)
+        Premieres.merge(cached, prepared, prefs.dismissedIds, System.currentTimeMillis())
+    }.getOrElse { Premieres.merge(emptyList(), prepared, prefs.dismissedIds, System.currentTimeMillis()) }
 
-    private suspend fun saveCachedRows(rows: List<MediaRow>) = withContext(Dispatchers.IO) {
-        runCatching {
-            val text = EmbyClient.json.encodeToString(rows)
-            getApplication<Application>().openFileOutput(ROWS_CACHE, Context.MODE_PRIVATE).use {
-                it.write(text.toByteArray())
+    // The inbox and ordinary refresh may finish together. The next visit has its own cache.
+    private suspend fun saveCachedRows(rows: List<MediaRow>) = cacheWrite.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val text = EmbyClient.json.encodeToString(rows.filterNot { it.kind == RowKind.PREMIERES })
+                getApplication<Application>().openFileOutput(ROWS_CACHE, Context.MODE_PRIVATE).use {
+                    it.write(text.toByteArray())
+                }
             }
         }
     }

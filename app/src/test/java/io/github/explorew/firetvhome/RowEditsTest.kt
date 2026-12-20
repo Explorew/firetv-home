@@ -15,13 +15,13 @@ class RowEditsTest {
         MediaRow(RowKind.RESUME, "继续观看", listOf(item("a"), item("e1", series = "s1"))),
         MediaRow(RowKind.NEXT_UP, "下一集", listOf(item("e2", series = "s2"))),
         MediaRow(RowKind.RECOMMENDED, "推荐", listOf(item("r1"), item("e3", series = "s1"), item("s1"))),
-        MediaRow(RowKind.LATEST, "最新", listOf(item("l1"), item("a"))),
+        MediaRow(RowKind.PREMIERES, "近期高分剧集", listOf(item("l1", "s3"), item("a"))),
     )
 
     @Test
     fun favoritingCreatesTheRowAfterResumeAndNextUp() {
         val out = RowEdits.setFavorite(rows, item("r1"), favorite = true)
-        assertEquals(listOf(RowKind.RESUME, RowKind.NEXT_UP, RowKind.FAVORITES, RowKind.RECOMMENDED, RowKind.LATEST), out.map { it.kind })
+        assertEquals(listOf(RowKind.RESUME, RowKind.NEXT_UP, RowKind.FAVORITES, RowKind.RECOMMENDED, RowKind.PREMIERES), out.map { it.kind })
         assertEquals(listOf("r1"), out[2].items.map { it.id })
         assertTrue(out.first { it.kind == RowKind.RECOMMENDED }.items.first { it.id == "r1" }.isFavorite)
     }
@@ -47,8 +47,7 @@ class RowEditsTest {
     fun markingPlayedLeavesContinueNextUpAndRecommended() {
         val out = RowEdits.setPlayed(rows, item("a"), played = true)
         assertEquals(listOf("e1"), out.first { it.kind == RowKind.RESUME }.items.map { it.id })
-        // Still listed under "latest", now marked watched.
-        assertTrue(out.first { it.kind == RowKind.LATEST }.items.first { it.id == "a" }.userData!!.played)
+        assertEquals(listOf("l1"), out.first { it.kind == RowKind.PREMIERES }.items.map { it.id })
         val nextUpGone = RowEdits.setPlayed(rows, item("e2", series = "s2"), played = true)
         assertFalse(nextUpGone.any { it.kind == RowKind.NEXT_UP })
     }

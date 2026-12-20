@@ -84,7 +84,19 @@ class WalkthroughTest {
     fun home02Movie() = home("02_home_movie_selected", library, focus = "item:m1")
 
     @Test
+    fun home55YearAndGenres() {
+        val show = resume.first().copy(year = 2026, genres = listOf("悬疑", "剧情"))
+        val state = library.copy(rows = library.rows.map { row ->
+            if (row.kind == RowKind.RESUME) row.copy(items = listOf(show) + row.items.drop(1)) else row
+        })
+        home("55_year_and_genres", state, focus = "item:e1")
+    }
+
+    @Test
     fun home03Recommended() = home("03_home_recommended", library, focus = "item:r3", scroll = 2)
+
+    @Test
+    fun home56Premieres() = home("56_premieres", library, focus = "item:premiere", scroll = 3)
 
     /** A short queue above the wide row must stay clipped when the second row aligns. */
     @Test
@@ -544,6 +556,8 @@ class WalkthroughTest {
             listOf("e4", "e3", "e2", "e1", "m1").forEachIndexed { i, id ->
                 out["art://poster/$id"] = out.getValue("art://poster/l${i + 1}")
             }
+            out["art://poster/premiere"] = out.getValue("art://poster/l4")
+            out["art://backdrop/premiere"] = out.getValue("art://backdrop/e1")
             val cover = out.getValue("art://thumb/e3").asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, true)
             val logo = out.getValue("art://logo/m1").asAndroidBitmap()
             Canvas(cover).drawBitmap(logo, Rect(0, 0, 440, 180), Rect(96, 74, 360, 182), Paint(Paint.FILTER_BITMAP_FLAG))
@@ -671,7 +685,13 @@ class WalkthroughTest {
                 MediaRow(RowKind.NEXT_UP, "接着看下一集", nextUp),
                 MediaRow(RowKind.FAVORITES, "我的收藏", favorites),
                 MediaRow(RowKind.RECOMMENDED, "为你推荐", recommended, subtitle = "因为你看过 《午夜列车》、《山海之间》"),
-                MediaRow(RowKind.LATEST, "最近添加", latest),
+                MediaRow(RowKind.PREMIERES, "近期高分剧集", latest.mapIndexed { index, film ->
+                    if (film.id == "l4") {
+                        episode("premiere", film.name, 3, 1, "穿过峡谷", "冬天的第一场雪落在山口，阿远沿旧路重返渡口。").copy(year = 2026)
+                    } else {
+                        episode(film.id, film.name, if (index % 2 == 0) 1 else 2, 1, "新的开始", "一段示例简介。").copy(year = 2026)
+                    }
+                }),
             ),
             apps = apps,
             appsLoaded = true,
