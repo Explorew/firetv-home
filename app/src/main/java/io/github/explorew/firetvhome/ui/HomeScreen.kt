@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -78,7 +77,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -311,12 +309,13 @@ fun HomeScreen(
 
             // Rows never scroll themselves into view. A row that gains focus snaps its top to
             // the top of the list instead, so the row above is always fully out of sight.
+            val prefetch = remember { HomeRowPrefetch() }
             val listState = rememberLazyListState(
                 initialFirstVisibleItemIndex = LocalPreviewScroll.current,
-                prefetchStrategy = remember { HomeRowPrefetch() },
+                prefetchStrategy = prefetch,
             )
             val listScope = rememberCoroutineScope()
-            val alignment = remember(listState, listScope) { HomeRowAlignment(listState, listScope) }
+            val alignment = remember(listState, listScope) { HomeRowAlignment(listState, listScope, prefetch) }
             val alignRow: (Int) -> Modifier = { index ->
                 Modifier.onFocusChanged { focusState ->
                     if (focusState.hasFocus) alignment.align(index)
@@ -397,6 +396,7 @@ fun HomeScreen(
                     rows.forEachIndexed { position, row ->
                         val index = rowIndex++
                         item(key = row.key, contentType = if (row.wide) "wide" else "poster") {
+                            alignment.RetainPeek(row.key)
                             MediaRowView(
                                 row = row,
                                 modifier = alignRow(index),
@@ -415,6 +415,7 @@ fun HomeScreen(
 
                     val appsIndex = rowIndex
                     item(key = "apps", contentType = "apps") {
+                        alignment.RetainPeek("apps")
                         AppsRow(
                             modifier = alignRow(appsIndex),
                             apps = state.apps,
@@ -670,19 +671,6 @@ internal fun CardRow(
     }
 }
 
-/** Use the row's saved starting index. Horizontal scrolling keeps Compose's usual policy. */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun rememberCardListState(width: Dp, gap: Dp): LazyListState {
-    val available = LocalConfiguration.current.screenWidthDp.dp - Edge
-    // Compose skips missing indices. Keying the strategy on item count would reset
-    // horizontal scroll whenever a title is added to or removed from a short row.
-    val cards = firstScreenCards(available.value, (width + gap).value)
-    return rememberLazyListState(
-        prefetchStrategy = remember(cards) { LazyListPrefetchStrategy(nestedPrefetchItemCount = cards) },
-    )
-}
-
 @Composable
 private fun MediaRowView(
     row: HomeRow,
@@ -695,13 +683,10 @@ private fun MediaRowView(
     onClick: (EmbyItem) -> Unit,
     onMenu: (EmbyItem) -> Unit,
 ) {
-    val width = if (row.wide) CardSizes.WideWidth else CardSizes.PosterWidth
-    val gap = if (row.wide) CardSizes.WideGap else CardSizes.PosterGap
     CardRow(
         title = row.title,
         subtitle = row.subtitle,
-        gap = gap,
-        state = rememberCardListState(width, gap),
+        gap = if (row.wide) CardSizes.WideGap else CardSizes.PosterGap,
         modifier = modifier,
     ) {
         itemsIndexed(row.items, key = { _, item -> item.id }) { index, item ->
@@ -752,7 +737,6 @@ private fun AppsRow(
         subtitle = null,
         gap = CardSizes.AppGap,
         modifier = modifier,
-        state = rememberCardListState(CardSizes.AppWidth, CardSizes.AppGap),
     ) {
         if (!appsLoaded) {
             items(6) { PlaceholderCard(CardSizes.AppWidth, CardSizes.AppHeight) }

@@ -19,42 +19,53 @@ class HomeRowPrefetchTest {
         }
     }
 
-    @Test fun visibleCardBudgetIncludesPartialCards() {
-        val usable = 960f - 56f
-        assertEquals(4, firstScreenCards(usable, 224f + 20f))
-        assertEquals(8, firstScreenCards(usable, 110f + 16f))
-        assertEquals(6, firstScreenCards(usable, 160f + 16f))
-        assertEquals(2, firstScreenCards(252f, 126f))
-        assertEquals(0, firstScreenCards(0f, 126f))
+    @Test fun idleAndUpwardScrollingDoNotPrepareAnotherRow() = with(strategy) {
+        val initial = layout(5, 0, 0, 180)
+        moveTo(0, initial)
+        scope.onVisibleItemsUpdated(initial)
+        scope.onScroll(1f, initial)
+        assertEquals(emptyList<Int>(), scheduled)
     }
 
-    @Test fun preparesOneRowPastThePeekAndWaitsForAlignmentBeforeAdvancing() = with(strategy) {
+    @Test fun onlyThePeekAtTheDestinationIsPreparedOnce() = with(strategy) {
+        val initial = layout(5, 0, 0, 180)
+        moveTo(1, initial)
+        repeat(4) { scope.onScroll(-1f, initial) }
+        val arrived = layout(5, 0, -180, 0, 220)
+        scope.onVisibleItemsUpdated(arrived)
+        scope.onScroll(-1f, arrived)
+        assertEquals(listOf(2), scheduled)
+    }
+
+    @Test fun reversingReusesTheLastVisibleRowAndDeeperMovementReleasesIt() = with(strategy) {
+        val second = layout(5, 0, -180, 0, 220)
+        moveTo(0, second)
+        assertEquals(2, retainedIndex)
         val first = layout(5, 0, 0, 180)
         scope.onVisibleItemsUpdated(first)
-        scope.onVisibleItemsUpdated(first)
+        moveTo(1, first)
         scope.onScroll(-1f, first)
-        assertEquals(listOf(2), scheduled)
-        scope.onVisibleItemsUpdated(layout(5, 0, -155, 25, 245))
-        assertEquals(listOf(2), scheduled)
-        scope.onVisibleItemsUpdated(layout(5, 0, -180, 0, 220))
-        assertEquals(listOf(2, 3), scheduled)
+        assertEquals(emptyList<Int>(), scheduled)
+        moveTo(2, second)
+        assertEquals(-1, retainedIndex)
+        scope.onScroll(-1f, second)
+        assertEquals(listOf(3), scheduled)
     }
 
-    @Test fun reversalCanFinishWithPlacementOnly() = with(strategy) {
-        scope.onVisibleItemsUpdated(layout(5, 0, -180, 0, 220))
-        scope.onVisibleItemsUpdated(layout(5, 0, -120, 60))
-        scope.onScroll(75f, layout(5, 0, -45, 135))
-        scope.onScroll(45f, layout(5, 0, 0, 180))
-        scope.onScroll(1f, layout(5, 0, 0, 180))
-        assertEquals(listOf(3, 2), scheduled)
+    @Test fun aNewUpwardMoveReplacesTheRetainedRowInsteadOfAccumulatingPins() = with(strategy) {
+        moveTo(1, layout(5, 1, -180, 0, 220))
+        assertEquals(3, retainedIndex)
+        moveTo(0, layout(5, 0, -180, 0, 220))
+        assertEquals(2, retainedIndex)
     }
 
     @Test fun noWorkAtTheEndOrWhenEmptyAndRefreshCanRearmTheSameIndex() = with(strategy) {
+        val first = layout(4, 0, 0, 180)
+        moveTo(1, first)
+        scope.onScroll(-2f, first)
         scope.onVisibleItemsUpdated(layout(0, 0))
-        scope.onVisibleItemsUpdated(layout(4, 2, 0, 180))
-        scope.onVisibleItemsUpdated(layout(4, 0, 0, 180))
-        scope.onVisibleItemsUpdated(layout(2, 0, 0, 180))
-        scope.onVisibleItemsUpdated(layout(3, 0, 0, 180))
+        scope.onScroll(-2f, layout(2, 0, 0, 180))
+        scope.onScroll(-2f, first)
         assertEquals(listOf(2, 2), scheduled)
     }
 

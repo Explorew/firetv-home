@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,16 +65,18 @@ class RowFocusTest {
         val view = ComposeView(paparazzi.context)
         view.setContent {
             val manager = LocalFocusManager.current
-            val state = rememberLazyListState(prefetchStrategy = remember { HomeRowPrefetch() })
+            val prefetch = remember { HomeRowPrefetch() }
+            val state = rememberLazyListState(prefetchStrategy = prefetch)
             val scope = rememberCoroutineScope()
-            val alignment = remember { HomeRowAlignment(state, scope) }
+            val alignment = remember { HomeRowAlignment(state, scope, prefetch) }
             CompositionLocalProvider(LocalBringIntoViewSpec provides NoBringIntoView) {
                 LazyColumn(
                     state = state,
                     modifier = Modifier.requiredSize(280.dp, 152.dp),
                     contentPadding = PaddingValues(top = 8.dp, bottom = 80.dp),
                 ) {
-                    items(4) { row ->
+                    items(4, key = { it }) { row ->
+                        alignment.RetainPeek(row)
                         CardRow("行$row", null, 8.dp, modifier = Modifier.onFocusChanged {
                             if (it.hasFocus) alignment.align(row)
                         }) {
@@ -111,6 +114,46 @@ class RowFocusTest {
         assertTrue("second reversal must interrupt a real scroll", inMotion)
         assertEquals(listOf(0, 1, 0, 1, 0, 1), order)
         assertEquals(listOf(0, 0, 1), aligned)
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test fun peekSurvivesReversalAndIsDisposedOnceWhenRemoved() {
+        val view = ComposeView(paparazzi.context)
+        val events = mutableListOf<String>()
+        view.setContent {
+            var rows by remember { mutableStateOf(listOf(0, 1, 2, 3)) }
+            val prefetch = remember { HomeRowPrefetch() }
+            val state = rememberLazyListState(1, prefetchStrategy = prefetch)
+            val scope = rememberCoroutineScope()
+            val alignment = remember { HomeRowAlignment(state, scope, prefetch) }
+            LazyColumn(
+                state = state,
+                modifier = Modifier.requiredSize(280.dp, 152.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 80.dp),
+            ) {
+                items(rows, key = { it }) { id ->
+                    alignment.RetainPeek(id)
+                    if (id == 2) DisposableEffect(Unit) {
+                        events.add("attach")
+                        onDispose { events.add("dispose") }
+                    }
+                    Box(Modifier.size(240.dp, 104.dp))
+                }
+            }
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                for (target in listOf(0, 1, 0)) {
+                    alignment.align(target)
+                    repeat(8) { withFrameNanos { } }
+                    events.add("at ${state.firstVisibleItemIndex}")
+                }
+                rows = listOf(0, 1, 3)
+                repeat(3) { withFrameNanos { } }
+                events.add("removed")
+            }
+        }
+        paparazzi.gif(view, end = 1600, fps = 20)
+        assertEquals(listOf("attach", "at 0", "at 1", "at 0", "dispose", "removed"), events)
     }
 
     private fun moveAcrossRows(
