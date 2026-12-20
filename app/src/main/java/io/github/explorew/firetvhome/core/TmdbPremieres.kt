@@ -51,25 +51,18 @@ class TmdbPremieres(
     private fun votes(show: EmbyItem) = ratings[id(show)]
     fun score(show: EmbyItem): Double? = votes(show)?.let(::rank)
 
-    /** Anonymous comparison with the previous cached row. No IDs, names or per-title values. */
+    /** Confirm the final selection against the same series totals, without recording IDs. */
     fun summary(byId: Map<String, EmbyItem>, picks: List<EmbyItem>): String {
-        val old = previous.mapNotNull(byId::get)
-        val before = old.mapNotNull(::votes)
         val selected = picks.mapNotNull { it.seriesId }.toSet()
         val after = selected.mapNotNull(byId::get).mapNotNull(::votes)
-        val close = old.count { show ->
-            val emby = show.rating ?: return@count false
-            val tmdb = votes(show)?.average ?: return@count false
-            kotlin.math.abs(emby - tmdb) <= 0.11
-        }
-        return "details=$requests libraryMatches=$matches previous=${previous.size} compared=${before.size} " +
-            "close=$close oldUnder25=${before.count { it.count < MIN_VOTES }} " +
-            "old100plus=${before.count { it.count >= 100 }} new100plus=${after.count { it.count >= 100 }} " +
-            "oldPass=${before.count { rank(it) != null }} retained=${previous.intersect(selected).size}"
+        check(after.size == picks.size && after.all { rank(it) != null })
+        return "details=$requests libraryMatches=$matches previous=${previous.size} " +
+            "floor=$MIN_VOTES qualified=${after.size} thousandPlus=${after.count { it.count >= 1000 }} " +
+            "retained=${previous.intersect(selected).size}"
     }
 
     companion object {
-        const val MIN_VOTES = 25
+        const val MIN_VOTES = 500
         const val MAX_DETAILS = 24
 
         // Trial parameters, not TMDb's formula. Shrink small samples toward 7, then
@@ -78,7 +71,6 @@ class TmdbPremieres(
             if (votes.adult || votes.id <= 0 || votes.count < MIN_VOTES ||
                 votes.average !in Premieres.MIN_SCORE..10.0) return null
             val weighted = 7.0 + (votes.average - 7.0) * votes.count / (votes.count + 100.0)
-            if (weighted < 7.2) return null
             val heat = votes.popularity.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
             return weighted + 0.08 * (heat / (heat + 20.0))
         }

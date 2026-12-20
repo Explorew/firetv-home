@@ -36,12 +36,12 @@ class PremieresTest {
 
     @Test fun ratedParentCanReturnAfterWatchedOlderSeason() = runBlocking {
         val actual = pick(shows = listOf(fresh)).items
-        assertEquals(listOf("new", "s"), actual.map { it.seriesId })
-        assertEquals(listOf(1, 3), actual.map { it.seasonNumber })
-        assertEquals("ep-s", actual.last().id)
-        assertEquals(2024, actual.last().year)
-        assertEquals("p", actual.last().seriesPrimaryImageTag)
-        assertEquals(show.genres, actual.last().genres)
+        assertEquals(listOf("s", "new"), actual.map { it.seriesId })
+        assertEquals(listOf(3, 1), actual.map { it.seasonNumber })
+        assertEquals("ep-s", actual.first().id)
+        assertEquals(2024, actual.first().year)
+        assertEquals("p", actual.first().seriesPrimaryImageTag)
+        assertEquals(show.genres, actual.first().genres)
     }
 
     @Test fun skipSpecialsFutureOldReuploadsAndUnratedBeforeOpening() = runBlocking {
@@ -97,8 +97,8 @@ class PremieresTest {
             listOf(first.copy(id = "ep-$id", seriesId = id, seasonNumber = number,
                 premiereDate = if (id == "old") older.premiereDate else first.premiereDate))
         }
-        assertEquals(listOf("new", "s", "old"), picked.items.map { it.seriesId })
-        assertEquals(3, picked.items[1].seasonNumber)
+        assertEquals(listOf("s", "new", "old"), picked.items.map { it.seriesId })
+        assertEquals(3, picked.items.first().seasonNumber)
     }
 
     @Test fun missingParentsOrNetworkFailureIsNotASuccessfulEmptyRefresh() = runBlocking {

@@ -23,15 +23,18 @@ object Premieres {
     private data class Season(val id: String, val number: Int, val aired: Long)
     private data class Candidate(val season: Season, val show: EmbyItem, val score: Double = 0.0)
 
+    private fun MediaRow.matchesPolicy(useTmdb: Boolean) =
+        tmdbRanked == useTmdb && (!useTmdb || minTmdbVotes == TmdbPremieres.MIN_VOTES)
+
     fun due(row: MediaRow?, now: Long, useTmdb: Boolean = false) =
-        row?.matchedAt?.let { row.tmdbRanked != useTmdb || now - it !in 0 until DAY } ?: true
+        row?.matchedAt?.let { !row.matchesPolicy(useTmdb) || now - it !in 0 until DAY } ?: true
 
     private fun untouched(item: EmbyItem): Boolean {
         val data = item.userData ?: return false
         return !data.played && data.playbackPositionTicks == 0L && (data.playedPercentage ?: 0.0) == 0.0
     }
 
-    /** Two bounded pages, a single parent lookup, then only check the best candidates. */
+    /** Bounded pages and parent batches, then only check the best candidates. */
     suspend fun select(
         now: Long,
         hidden: Set<String>,
@@ -61,12 +64,10 @@ object Premieres {
         }
         val library = recent("Series", from, until).filter { it.type == "Series" && it.id.isNotBlank() }
         check(page.isEmpty() || page.any { it.type == "Season" && it.seriesId != null && aired(it) != null } || library.isNotEmpty())
-        val discoveries = tmdb?.newShows(fmt.format(Date(now - 89 * DAY)), until).orEmpty()
+        val discoveries = tmdb?.newShows(fmt.format(Date(now - 179 * DAY)), until).orEmpty()
         val series = (library + discoveries.filter { it.id.isNotBlank() }).distinctBy { it.id }
         val ids = seasons.map { it.id }.distinct() - series.map { it.id }.toSet()
-        val previous = tmdb?.previous.orEmpty() - hidden
-        val wanted = (ids + previous).distinct() - series.map { it.id }.toSet()
-        val info = if (wanted.isEmpty()) emptyList() else parents(wanted)
+        val info = ids.chunked(60).flatMap { parents(it) }
         // An incomplete parent response must not replace yesterday's results.
         check(info.filter { it.type == "Series" }.map { it.id }.containsAll(ids))
         val byId = (series + info).filter { it.type == "Series" }.associateBy { it.id }
@@ -81,17 +82,13 @@ object Premieres {
                 if (show.id in hidden || show.name.isBlank()) null
                 else Candidate(season, show)
             }
-        fun mix(group: List<Candidate>, limit: Int = MAX_CHECKS): List<Candidate> {
-            val (new, returning) = group.partition { it.season.number == 1 }
-            return Recommender.interleave(listOf(new, returning), limit, emptySet(), { it.season.id })
-        }
-
         if (tmdb != null) {
-            // Emby scores only prioritise the limited lookup budget. They never stand
-            // in for missing TMDb votes or get combined with TMDb's count.
+            // Discover already covers first seasons. Check returning series first
+            // within each date band. Lookup priority never reserves a place on screen.
             val ordered = candidates.sortedWith(compareByDescending<Candidate> { today - it.season.aired < 90 }
+                .thenByDescending { it.season.number > 1 }
                 .thenByDescending { it.show.rating }.thenByDescending { it.season.aired })
-            tmdb.fill(previous.mapNotNull(byId::get) + mix(ordered, ordered.size).map { it.show })
+            tmdb.fill(ordered.map { it.show })
         }
         val ranked = candidates.mapNotNull { candidate ->
             val score = if (tmdb != null) tmdb.score(candidate.show)
@@ -102,7 +99,7 @@ object Premieres {
         val picks = mutableListOf<EmbyItem>()
         val seen = mutableSetOf<String>()
         var checks = 0
-        for ((season, show) in mix(recentPicks) + mix(older)) {
+        for ((season, show) in recentPicks + older) {
             val keys = listOf("Imdb", "Tmdb", "Tvdb").mapNotNull { key ->
                 providerId(show.providerIds, key)?.let { "$key:$it" }
             }
@@ -136,10 +133,13 @@ object Premieres {
     }
 
     /** Legacy "latest additions" had no timestamp. Never flash those entries on a cold start. */
-    fun merge(rows: List<MediaRow>, picks: MediaRow?, dismissed: List<String>, now: Long): List<MediaRow> {
+    fun merge(
+        rows: List<MediaRow>, picks: MediaRow?, dismissed: List<String>, now: Long,
+        useTmdb: Boolean = false,
+    ): List<MediaRow> {
         val base = rows.filterNot { it.kind == RowKind.PREMIERES }
         val stamp = picks?.matchedAt ?: return base
-        if (picks.kind != RowKind.PREMIERES || now - stamp !in 0 until MAX_AGE) return base
+        if (picks.kind != RowKind.PREMIERES || !picks.matchesPolicy(useTmdb) || now - stamp !in 0 until MAX_AGE) return base
         val hidden = hidden(base, dismissed)
         val items = picks.items.filter {
             it.isEpisode && it.seriesId != null && it.id !in hidden && it.seriesId !in hidden &&

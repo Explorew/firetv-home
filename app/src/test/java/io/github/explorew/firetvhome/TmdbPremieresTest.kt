@@ -40,7 +40,9 @@ class TmdbPremieresTest {
         assertNull(rank(best.copy(adult = true)))
         assertNull(rank(best.copy(average = 11.0)))
         assertNull(rank(best.copy(average = Double.NaN)))
-        assertTrue(rank(best)!! > rank(SeriesVotes(5, 9.6, 30, 50000.0))!!)
+        assertNull(rank(SeriesVotes(5, 10.0, 499, 50000.0)))
+        assertNotNull(rank(SeriesVotes(6, 7.5, 500)))
+        assertTrue(rank(best)!! > rank(best.copy(count = 500))!!)
         val bonus = rank(best.copy(popularity = 999.0))!! - rank(best)!!
         assertTrue(bonus > 0 && bonus < 0.08)
         assertEquals(rank(best), rank(best.copy(popularity = Double.NaN)))
@@ -50,7 +52,7 @@ class TmdbPremieresTest {
         val asked = mutableListOf<Long>()
         val ranking = TmdbPremieres(
             discover = { from, until, page ->
-                assertEquals("2024-10-04", from)
+                assertEquals("2024-07-06", from)
                 assertEquals("2025-01-01", until)
                 assertEquals(1, page)
                 listOf(SeriesVotes(1, 8.2, 1400), SeriesVotes(7, 9.9, 4))
@@ -64,7 +66,7 @@ class TmdbPremieresTest {
                 when (it) {
                     2L -> SeriesVotes(2, 9.7, 4)
                     3L -> SeriesVotes(3, 8.1, 512)
-                    4L -> SeriesVotes(4, 9.2, 35)
+                    4L -> SeriesVotes(4, 9.2, 500)
                     else -> error("Unexpected lookup")
                 }
             },
@@ -75,13 +77,51 @@ class TmdbPremieresTest {
             else listOf(EmbyItem("season", type = "Season", seriesId = "local-3", episodeNumber = 5, premiereDate = aired))
         }, { listOf(show(3, 7.0).copy(premiereDate = "2010-06-02")) },
             { id, season -> listOf(first(id, season)) }, ranking)
-        assertEquals(listOf(2L, 3L, 4L), asked)
-        assertEquals(listOf("local-1", "local-3", "local-4"), actual.items.map { it.seriesId })
-        assertEquals(listOf(1, 5, 1), actual.items.map { it.seasonNumber })
-        assertTrue(actual.stats.contains("oldUnder25=1"))
+        assertEquals(listOf(3L, 4L, 2L), asked)
+        assertEquals(listOf("local-4", "local-1", "local-3"), actual.items.map { it.seriesId })
+        assertEquals(listOf(1, 1, 5), actual.items.map { it.seasonNumber })
+        assertTrue(actual.stats.contains("floor=500 qualified=3 thousandPlus=1"))
         assertTrue(actual.stats.contains("retained=1"))
         assertFalse(actual.stats.contains("local-"))
         assertFalse(actual.stats.contains("剧名"))
+    }
+
+    @Test fun noBackfillBelowFiveHundredOnEitherPath() = runBlocking {
+        val openingIds = mutableListOf<String>()
+        val ranking = TmdbPremieres(
+            { _, _, _ -> listOf(SeriesVotes(1, 10.0, 499), SeriesVotes(2, 7.5, 500)) },
+            { ids -> assertEquals(listOf(2L), ids); listOf(show(2)) },
+            { id -> SeriesVotes(id, 10.0, 499, 100000.0) },
+        )
+        val result = Premieres.select(now, emptySet(), { type, _, _ ->
+            if (type == "Series") listOf(show(1, 10.0), show(4, 10.0).copy(providerIds = emptyMap()))
+            else listOf(EmbyItem("season", type = "Season", seriesId = "local-3", episodeNumber = 4, premiereDate = aired))
+        }, { listOf(show(3, 10.0)) }, { id, number ->
+            openingIds.add(id)
+            listOf(first(id, number))
+        }, ranking)
+        assertEquals(listOf("local-2"), openingIds)
+        assertEquals(listOf("local-2"), result.items.map { it.seriesId })
+    }
+
+    @Test fun expandedSeasonSearchBatchesParentsAndPreservesLookupLimit() = runBlocking {
+        val batches = mutableListOf<Int>()
+        var details = 0
+        val ranking = TmdbPremieres({ _, _, _ -> emptyList() }, { emptyList() }, { id ->
+            details++
+            SeriesVotes(id, 8.1, if (id <= 2) 500 else 499)
+        })
+        val result = Premieres.select(now, emptySet(), { type, _, _ ->
+            if (type == "Series") emptyList() else (1..120).map {
+                EmbyItem("season-$it", type = "Season", seriesId = "local-$it", episodeNumber = 3, premiereDate = aired)
+            }
+        }, { ids ->
+            batches.add(ids.size)
+            ids.map { show(it.substringAfter("-").toInt(), 8.2) }
+        }, { id, number -> listOf(first(id, number)) }, ranking)
+        assertEquals(listOf(60, 60), batches)
+        assertEquals(24, details)
+        assertEquals(listOf(3, 3), result.items.map { it.seasonNumber })
     }
 
     @Test fun pageAndDetailBudgetsIgnoreDuplicatesAndNonSeries() = runBlocking {
@@ -113,12 +153,18 @@ class TmdbPremieresTest {
         assertEquals("offline", result.exceptionOrNull()?.message)
     }
 
-    @Test fun migrationKeepsOldRowUntilRefreshAndPersistsSource() {
+    @Test fun migrationHidesOldRowsAndRefreshesImmediatelyWithoutMixingSources() {
         val row = MediaRow(RowKind.PREMIERES, Premieres.TITLE, listOf(first("show", 1)), matchedAt = now)
         assertTrue(Premieres.due(row, now, true))
         assertEquals(row, Premieres.merge(emptyList(), row, emptyList(), now).single())
-        val saved = EmbyClient.json.encodeToString(row.copy(tmdbRanked = true))
+        val legacy = row.copy(tmdbRanked = true)
+        for (cached in listOf(row, legacy, legacy.copy(minTmdbVotes = 25))) {
+            assertTrue(Premieres.due(cached, now, true))
+            assertTrue(Premieres.merge(listOf(cached), cached, emptyList(), now, true).isEmpty())
+        }
+        val saved = EmbyClient.json.encodeToString(row.copy(tmdbRanked = true, minTmdbVotes = 500))
         val refreshed = EmbyClient.json.decodeFromString<MediaRow>(saved)
+        assertEquals(listOf(refreshed), Premieres.merge(emptyList(), refreshed, emptyList(), now, true))
         assertFalse(Premieres.due(refreshed, now + Premieres.DAY - 1, true))
         assertTrue(Premieres.due(refreshed, now, false))
         assertTrue(Premieres.due(refreshed, now + Premieres.DAY, true))
@@ -132,7 +178,7 @@ class TmdbPremieresTest {
             assertEquals("api.themoviedb.org", url.host)
             val path = url.encodedPath
             val body = if (path == "/3/discover/tv") {
-                assertEquals("25", url.queryParameter("vote_count.gte"))
+                assertEquals("500", url.queryParameter("vote_count.gte"))
                 assertEquals("7.5", url.queryParameter("vote_average.gte"))
                 assertEquals(aired, url.queryParameter("first_air_date.gte"))
                 """{"results":[$series]}"""
@@ -145,7 +191,7 @@ class TmdbPremieresTest {
                 .body(body.toResponseBody()).build()
         }.build()
         val client = TmdbClient(TmdbKey.parse("a".repeat(32))!!, http)
-        val tv = client.newSeries(aired, aired, 1, 7.5, 25).single()
+        val tv = client.newSeries(aired, aired, 1, Premieres.MIN_SCORE, TmdbPremieres.MIN_VOTES).single()
         assertEquals(SeriesVotes(12, 8.1, 200, 3.6), tv)
         assertEquals(tv, client.seriesVotes(12))
         assertNull(client.seriesVotes(13))

@@ -67,6 +67,8 @@ data class MediaRow(
     val subtitle: String? = null,
     val matchedAt: Long? = null,
     val tmdbRanked: Boolean = false,
+    /** Legacy rows have no verified vote floor, so they cannot satisfy a stricter policy. */
+    val minTmdbVotes: Int = 0,
 )
 
 @Immutable
@@ -239,7 +241,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val ready = prepared ?: return
         val before = _state.value.rows
         _state.update { state ->
-            val rows = Premieres.merge(state.rows, ready, prefs.dismissedIds, System.currentTimeMillis())
+            val rows = mergePremieres(state.rows, ready)
             if (rows == state.rows) state else state.copy(rows = rows)
         }
         if (before !== _state.value.rows) {
@@ -263,8 +265,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         premieresJob?.cancel()
     }
 
+    private fun mergePremieres(base: List<MediaRow>, picks: MediaRow?): List<MediaRow> =
+        Premieres.merge(base, picks, prefs.dismissedIds, System.currentTimeMillis(), tmdbConfig.enabled)
+
     private fun withCachedPremieres(base: List<MediaRow>, cached: List<MediaRow>): List<MediaRow> =
-        Premieres.merge(base, cached.firstOrNull { it.kind == RowKind.PREMIERES }, prefs.dismissedIds, System.currentTimeMillis())
+        mergePremieres(base, cached.firstOrNull { it.kind == RowKind.PREMIERES })
 
     private fun loadPrepared(): MediaRow? = runCatching {
         prefs.premieresJson?.let { EmbyClient.json.decodeFromString<MediaRow>(it) }
@@ -297,7 +302,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             nextPremieresAttempt = start + 60_000L
             val hidden = Premieres.hidden(_state.value.rows, prefs.dismissedIds)
             val useTmdb = tmdbConfig.enabled
-            val previous = prepared?.takeUnless { it.tmdbRanked }?.items?.mapNotNull { it.seriesId }?.toSet().orEmpty()
+            val previous = prepared?.items?.mapNotNull { it.seriesId }?.toSet().orEmpty()
             val result = attempt {
                 kotlinx.coroutines.withTimeoutOrNull(45_000L) {
                     withContext(Dispatchers.IO) {
@@ -319,7 +324,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                         } else null
                         Premieres.select(
                             System.currentTimeMillis(), hidden,
-                            recent = { type, from, until -> ready(); emby.recentPremieres(type, from, until) },
+                            recent = { type, from, until -> ready(); emby.recentPremieres(type, from, until, useTmdb) },
                             parents = { ids -> ready(); emby.itemsByIds(ids) },
                             opening = { id, season -> ready(); emby.seasonOpening(id, season) },
                             tmdb = ranking,
@@ -336,7 +341,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             val now = System.currentTimeMillis()
             val blocked = prefs.dismissedIds.toSet()
             val picks = result.items.filterNot { it.id in blocked || it.seriesId in blocked }
-            val row = MediaRow(RowKind.PREMIERES, Premieres.TITLE, picks, matchedAt = now, tmdbRanked = useTmdb)
+            val row = MediaRow(
+                RowKind.PREMIERES, Premieres.TITLE, picks, matchedAt = now, tmdbRanked = useTmdb,
+                minTmdbVotes = if (useTmdb) TmdbPremieres.MIN_VOTES else 0,
+            )
             prepare(row)
             val elapsed = SystemClock.elapsedRealtime() - start
             Diagnostics.log("近期剧集已准备 ${picks.size} 部，用时 ${elapsed}ms")
@@ -608,8 +616,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadCachedRows(): List<MediaRow> = runCatching {
         val json = getApplication<Application>().openFileInput(ROWS_CACHE).bufferedReader().use { it.readText() }
         val cached = EmbyClient.json.decodeFromString<List<MediaRow>>(json)
-        Premieres.merge(cached, prepared, prefs.dismissedIds, System.currentTimeMillis())
-    }.getOrElse { Premieres.merge(emptyList(), prepared, prefs.dismissedIds, System.currentTimeMillis()) }
+        mergePremieres(cached, prepared)
+    }.getOrElse { mergePremieres(emptyList(), prepared) }
 
     // The inbox and ordinary refresh may finish together. The next visit has its own cache.
     private suspend fun saveCachedRows(rows: List<MediaRow>) = cacheWrite.withLock {

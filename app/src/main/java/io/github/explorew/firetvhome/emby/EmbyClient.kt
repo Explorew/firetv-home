@@ -116,10 +116,11 @@ class EmbyClient(
         listFields + mapOf("UserId" to userId, "Limit" to "$limit"),
     )
 
-    suspend fun recentPremieres(type: String, from: String, until: String): List<EmbyItem> {
+    suspend fun recentPremieres(type: String, from: String, until: String, useTmdb: Boolean): List<EmbyItem> {
         require(type == "Season" || type == "Series")
+        val limit = if (type == "Season" && useTmdb) 120 else 60
         val params = mutableMapOf(
-            "Recursive" to "true", "IncludeItemTypes" to type, "Limit" to "60",
+            "Recursive" to "true", "IncludeItemTypes" to type, "Limit" to limit.toString(),
             "SortBy" to "PremiereDate", "SortOrder" to "Descending",
             "MinPremiereDate" to "${from}T00:00:00Z", "MaxPremiereDate" to "${until}T23:59:59Z",
         )
