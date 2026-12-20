@@ -177,6 +177,8 @@ fun HomeScreen(
     onOpenSearch: () -> Unit,
     onPhoneLogin: () -> Unit,
     onManualLogin: () -> Unit,
+    onOpenDiscovery: () -> Unit = {},
+    restoreDiscovery: Boolean = false,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -209,6 +211,7 @@ fun HomeScreen(
     var menu by remember { mutableStateOf(previewMenu(previewMenuKey, state, rows)) }
     var userMoved by remember { mutableStateOf(false) }
     val firstFocus = remember { FocusRequester() }
+    val discoveryFocus = remember { FocusRequester() }
 
     // The menu took focus away: give it back to the card it was opened from, or to the first
     // card when that one is gone (for example after "不感兴趣").
@@ -275,7 +278,9 @@ fun HomeScreen(
     LaunchedEffect(firstRowKey, state.appsLoaded) {
         if (!userMoved && menu == null) {
             delay(60)
-            runCatching { firstFocus.requestFocus() }
+            if (!userMoved) runCatching {
+                if (restoreDiscovery && state.loggedIn) discoveryFocus.requestFocus() else firstFocus.requestFocus()
+            }
         }
     }
 
@@ -438,6 +443,8 @@ fun HomeScreen(
 
             TopBar(
                 state = state,
+                onOpenDiscovery = onOpenDiscovery,
+                discoveryFocus = discoveryFocus,
                 onInstallUpdate = { actions.installUpdate() },
                 onOpenSearch = onOpenSearch,
                 onOpenSettings = onOpenSettings,
@@ -471,6 +478,11 @@ fun HomeScreen(
  */
 @Composable
 private fun Hero(spotlight: () -> Spotlight) {
+    HeroTransition(spotlight) { HeroContent(it) }
+}
+
+@Composable
+internal fun <T> HeroTransition(spotlight: () -> T, content: @Composable (T) -> Unit) {
     var shown by remember { mutableStateOf(Snapshot.withoutReadObservation(spotlight)) }
     val fade = remember { Animatable(1f) }
     val rise = remember { Animatable(0f) }
@@ -498,7 +510,7 @@ private fun Hero(spotlight: () -> Spotlight) {
             compositingStrategy = CompositingStrategy.ModulateAlpha
         },
     ) {
-        HeroContent(shown)
+        content(shown)
     }
 }
 
@@ -586,7 +598,7 @@ private fun Overview(text: String) {
     )
 }
 
-private fun mediaFacts(item: EmbyItem): List<String> = buildList {
+internal fun mediaFacts(item: EmbyItem): List<String> = buildList {
     if (item.isPushedLink) add("推送的视频") else if (item.isPlaceholder) add("待看")
     item.year?.let { add(it.toString()) }
     if (!item.isEpisode) item.runtimeMinutes?.let { add(formatRuntime(it)) }
@@ -808,6 +820,8 @@ internal fun Modifier.menuKey(onMenu: () -> Unit): Modifier = onPreviewKeyEvent 
 @Composable
 private fun TopBar(
     state: HomeState,
+    onOpenDiscovery: () -> Unit,
+    discoveryFocus: FocusRequester,
     onInstallUpdate: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -824,6 +838,15 @@ private fun TopBar(
                 text = if (progress != null) "下载中 ${(progress * 100).toInt()}%" else "新版本 ${update.versionName}",
                 onClick = onInstallUpdate,
                 highlighted = true,
+            )
+            Spacer(Modifier.width(9.dp))
+        }
+        if (state.loggedIn) {
+            RoundButton(
+                Compass, "发现", onOpenDiscovery, "top:discovery",
+                Modifier.focusRequester(discoveryFocus).onFocusChanged {
+                    if (it.isFocused) android.util.Log.d("Discovery", "entry focused")
+                },
             )
             Spacer(Modifier.width(9.dp))
         }
@@ -849,13 +872,15 @@ private fun Avatar(initial: String) {
 
 /** A round icon button: a quiet disc that turns white when focused. */
 @Composable
-private fun RoundButton(icon: ImageVector, description: String, onClick: () -> Unit, previewKey: String) {
+private fun RoundButton(
+    icon: ImageVector, description: String, onClick: () -> Unit, previewKey: String, modifier: Modifier = Modifier,
+) {
     val previewFocused = LocalPreviewFocus.current == previewKey
     var focused by remember { mutableStateOf(previewFocused) }
     val grow = remember { Animatable(if (previewFocused) 1.1f else 1f) }
     val scope = rememberCoroutineScope()
     Box(
-        Modifier
+        modifier
             .size(30.dp)
             .graphicsLayer {
                 scaleX = grow.value

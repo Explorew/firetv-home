@@ -124,6 +124,18 @@ data class SeriesVotes(
 @Serializable
 private data class DiscoveryPage(val results: List<SeriesVotes>)
 
+@Serializable
+internal data class MovieVotes(
+    val id: Long,
+    @SerialName("vote_average") val average: Double,
+    @SerialName("vote_count") val count: Int,
+    val adult: Boolean = false,
+    @SerialName("genre_ids") val genres: List<Int> = emptyList(),
+)
+
+@Serializable
+private data class MoviePage(val results: List<MovieVotes>)
+
 class TmdbException(val failure: Failure, message: String, val retryAfterMs: Long = 0) : Exception(message) {
     enum class Failure {
         /** 401: the key is wrong or was revoked. Stop asking. */
@@ -161,6 +173,16 @@ class TmdbClient(private val key: TmdbKey, private val http: OkHttpClient = Http
             "vote_average.gte" to score.toString(), "vote_count.gte" to votes.toString(),
             "include_adult" to "false", "sort_by" to "popularity.desc", "page" to page.toString(),
         ))).results
+
+    internal suspend fun movies(genre: Int?, page: Int, score: Double, votes: Int): List<MovieVotes> =
+        decode<MoviePage>(get("/3/discover/movie", buildMap {
+            put("sort_by", "vote_average.desc")
+            put("vote_average.gte", score.toString())
+            put("vote_count.gte", votes.toString())
+            put("include_adult", "false")
+            put("page", page.toString())
+            if (genre != null) put("with_genres", genre.toString())
+        })).results
 
     suspend fun seriesVotes(id: Long): SeriesVotes? {
         require(id > 0)

@@ -1,5 +1,9 @@
 package io.github.explorew.firetvhome.ui
 
+import io.github.explorew.firetvhome.core.DiscoveryBoard
+import io.github.explorew.firetvhome.core.DiscoveryEntry
+import io.github.explorew.firetvhome.data.Shelf
+
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -472,6 +476,36 @@ class WalkthroughTest {
     }
 
     // ---- helpers --------------------------------------------------------------------------
+
+    @Test
+    fun discoveryEntry() = home("57_discovery_entry", library, focus = "top:discovery")
+
+    @Test
+    fun discoveryGrid() = snap("58_discovery", focus = "item:r3") {
+        discovery(recommended + latest)
+    }
+
+    @Test
+    fun discoveryPicker() = snap("59_discovery_picker", menu = "boards") {
+        discovery(recommended + latest)
+    }
+
+    @Test
+    fun discoveryEnd() = snap("60_discovery_end", focus = "item:r9") {
+        discovery(recommended.dropLast(1) + recommended.last().copy(
+            name = "一个很长的电影标题与它的特别放映版本",
+            overview = "出发前的最后一夜，她决定回到小时候住过的房子。推开门才发现，那个十年前消失的房间还在原来的地方。".repeat(2),
+        ))
+    }
+
+    @Test
+    fun discoveryEmpty() = snap("61_discovery_empty") { discovery(emptyList()) }
+
+    @Composable
+    private fun discovery(items: List<EmbyItem>) {
+        val entries = items.mapIndexed { i, item -> DiscoveryEntry(item, i + 1, 9.0 - i * .08) }
+        DiscoveryScreen(DiscoveryBoard.MOVIES, Shelf(entries), true, FakeActions, {}, {}, {})
+    }
 
     private fun home(name: String, state: HomeState, focus: String? = null, scroll: Int = 0, menu: String? = null) =
         snap(name, focus, scroll, menu) {

@@ -130,10 +130,18 @@ class EmbyClient(
     }
 
     /** One bounded join for the whole discovery list, including shows with no Emby rating. */
-    suspend fun seriesByTmdb(ids: List<Long>): List<EmbyItem> {
+    suspend fun seriesByTmdb(ids: List<Long>): List<EmbyItem> = byTmdb(ids, "Series")
+
+    internal suspend fun moviesByTmdb(ids: List<Long>): List<EmbyItem> = byTmdb(ids, "Movie")
+
+    private suspend fun byTmdb(ids: List<Long>, type: String): List<EmbyItem> {
         require(ids.size in 1..40 && ids.all { it > 0 })
-        return items("/emby/Users/$userId/Items", listFields + mapOf(
-            "Recursive" to "true", "IncludeItemTypes" to "Series",
+        val fields = if (type == "Movie") listFields + mapOf(
+            "Fields" to listFields.getValue("Fields") + ",MediaSourceCount",
+            "IsPlaceHolder" to "false", "IsUnaired" to "false", "MediaTypes" to "Video",
+        ) else listFields
+        return items("/emby/Users/$userId/Items", fields + mapOf(
+            "Recursive" to "true", "IncludeItemTypes" to type,
             "AnyProviderIdEquals" to ids.joinToString(",") { "tmdb.$it" }, "Limit" to "60",
         ))
     }

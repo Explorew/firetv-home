@@ -9,6 +9,7 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import io.github.explorew.firetvhome.art.TmdbClient
 import io.github.explorew.firetvhome.art.TmdbConfig
+import io.github.explorew.firetvhome.data.DiscoveryCatalog
 import io.github.explorew.firetvhome.core.TmdbPremieres
 import io.github.explorew.firetvhome.ui.CardSizes
 import kotlin.math.roundToInt
@@ -96,6 +97,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
     private val tmdbConfig = TmdbConfig(app)
     val emby = EmbyClient(prefs)
+    internal val discovery = DiscoveryCatalog(prefs, tmdbConfig, emby)
     val push = PushRepository(app, emby)
 
     private var prepared = if (prefs.isLoggedIn) loadPrepared() else null
@@ -401,6 +403,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 emby.setFavorite(item.id, favorite)
+                discovery.edited(item.id) { it.copy(isFavorite = favorite) }
                 saveCachedRows(_state.value.rows)
             } catch (e: CancellationException) {
                 throw e
@@ -419,6 +422,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 emby.setPlayed(item.id, played)
+                discovery.edited(item.id) { it.copy(played = played) }
                 if (played) prepared?.let { row ->
                     val remaining = row.items.filterNot { it.id == item.id || it.seriesId == item.id }
                     if (remaining.size < row.items.size) prepare(row.copy(items = remaining))
@@ -438,6 +442,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     /** "Not interested": remembered on this TV and used to filter discovery rows. */
     fun dismiss(item: EmbyItem) {
+        discovery.hide(item.id)
         prefs.dismissedIds = listOfNotNull(item.id, item.seriesId) + prefs.dismissedIds
         _state.update { it.copy(rows = RowEdits.dismiss(it.rows, item)) }
         _messages.tryEmit("以后不再推荐《${item.displayTitle}》")
@@ -512,6 +517,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun login(server: String, username: String, password: String): String? = try {
         emby.login(server, username, password)
         withContext(Dispatchers.Main.immediate) {
+            discovery.clear()
             rowsJob?.cancel()
             clearPremieres()
             saveCachedRows(emptyList())
@@ -539,6 +545,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun logout() {
+        discovery.clear()
         rowsJob?.cancel()
         clearPremieres()
         viewModelScope.launch {

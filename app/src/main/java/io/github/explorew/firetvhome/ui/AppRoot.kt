@@ -24,7 +24,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.explorew.firetvhome.HomeViewModel
 import io.github.explorew.firetvhome.SearchViewModel
 
-enum class Screen { HOME, SEARCH, SETTINGS, PHONE_LOGIN, MANUAL_LOGIN, PUSH_SETUP, TMDB }
+enum class Screen { HOME, DISCOVERY, SEARCH, SETTINGS, PHONE_LOGIN, MANUAL_LOGIN, PUSH_SETUP, TMDB }
 
 @Composable
 fun AppRoot(vm: HomeViewModel, homeSignal: Int) {
@@ -32,6 +32,7 @@ fun AppRoot(vm: HomeViewModel, homeSignal: Int) {
     val context = LocalContext.current
     val actions = remember(vm) { ViewModelHomeActions(vm, context) }
     val searchVm: SearchViewModel = viewModel()
+    var returnToDiscovery by remember(homeSignal) { mutableStateOf(false) }
     AppPages(homeSignal) { current, navigate ->
         if (current == Screen.HOME) {
             DisposableEffect(vm) {
@@ -43,11 +44,23 @@ fun AppRoot(vm: HomeViewModel, homeSignal: Int) {
             Screen.HOME -> HomeScreen(
                 state = state,
                 actions = actions,
-                onOpenSettings = { navigate(Screen.SETTINGS) },
-                onOpenSearch = { navigate(Screen.SEARCH) },
+                onOpenSettings = {
+                    returnToDiscovery = false
+                    navigate(Screen.SETTINGS)
+                },
+                onOpenSearch = {
+                    returnToDiscovery = false
+                    navigate(Screen.SEARCH)
+                },
+                onOpenDiscovery = { navigate(Screen.DISCOVERY) },
+                restoreDiscovery = returnToDiscovery,
                 onPhoneLogin = { navigate(Screen.PHONE_LOGIN) },
                 onManualLogin = { navigate(Screen.MANUAL_LOGIN) },
             )
+            Screen.DISCOVERY -> DiscoveryRoute(vm, state, actions) {
+                returnToDiscovery = true
+                navigate(Screen.HOME)
+            }
             Screen.SEARCH -> SearchRoute(
                 vm = searchVm,
                 home = actions,

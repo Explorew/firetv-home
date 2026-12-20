@@ -88,7 +88,11 @@ private class BackdropFrames(initial: ImageBitmap?) {
  * [sources] is read only here, so a new backdrop never recomposes the screen around it.
  */
 @Composable
-internal fun BackdropLayer(sources: (BackdropSize) -> List<BackdropSource>, modifier: Modifier = Modifier) {
+internal fun BackdropLayer(
+    sources: (BackdropSize) -> List<BackdropSource>,
+    modifier: Modifier = Modifier,
+    panel: Boolean = false,
+) {
     val context = LocalContext.current
     val previews = LocalPreviewImages.current
     val lowRam = remember(context) {
@@ -98,7 +102,10 @@ internal fun BackdropLayer(sources: (BackdropSize) -> List<BackdropSource>, modi
     val frames = remember {
         val preview = if (previews == null) null else Snapshot.withoutReadObservation {
             sources(BackdropSize.FULL_HD).firstNotNullOfOrNull { s ->
-                previews[s.url]?.let { bakeBackdrop(it.asAndroidBitmap(), s.size, s.colorField).asImageBitmap() }
+                previews[s.url]?.let {
+                    if (panel) bakeDiscoveryArt(it.asAndroidBitmap(), s.size, s.colorField).asImageBitmap()
+                    else bakeBackdrop(it.asAndroidBitmap(), s.size, s.colorField).asImageBitmap()
+                }
             }
         }
         BackdropFrames(preview)
@@ -112,7 +119,7 @@ internal fun BackdropLayer(sources: (BackdropSize) -> List<BackdropSource>, modi
                     .distinctUntilChanged()
                     .collectLatest { candidates ->
                         // A missing still must not leave the previous movie behind the new title.
-                        ready.send(candidates.firstNotNullOfOrNull { loadBackdrop(context, it) })
+                        ready.send(candidates.firstNotNullOfOrNull { loadBackdrop(context, it, panel) })
                     }
             }
             for (next in ready) {
@@ -128,14 +135,16 @@ internal fun BackdropLayer(sources: (BackdropSize) -> List<BackdropSource>, modi
     Spacer(
         modifier
             .fillMaxSize()
-            .onSizeChanged { target = backdropSize(it, lowRam) }
+            .onSizeChanged {
+                target = if (panel && !lowRam && it.height > 540) BackdropSize.FULL_HD else backdropSize(it, lowRam)
+            }
             .drawBehind {
                 val t = frames.fade.value
                 val front = frames.front
                 val back = frames.back
                 // Black margins cost no texture storage or upload.
-                val bottom = (size.height * VISIBLE_FRACTION).roundToInt()
-                val left = (size.width * ART_INSET).roundToInt()
+                val bottom = if (panel) size.height.roundToInt() else (size.height * VISIBLE_FRACTION).roundToInt()
+                val left = if (panel) 0 else (size.width * ART_INSET).roundToInt()
                 if (front == null || (t < 1f && back == null)) {
                     drawRect(Color.Black)
                 } else {
@@ -161,13 +170,13 @@ private fun DrawScope.drawStill(image: ImageBitmap, left: Int, bottom: Int, alph
     )
 }
 
-private suspend fun loadBackdrop(context: Context, source: BackdropSource): ImageBitmap? {
+private suspend fun loadBackdrop(context: Context, source: BackdropSource, panel: Boolean): ImageBitmap? {
     val builder = ImageRequest.Builder(context)
         .data(source.url)
         .allowRgb565(false)
         .scale(Scale.FILL)
         .precision(Precision.INEXACT)
-        .transformations(BackdropTransformation(source.size, source.colorField))
+        .transformations(BackdropTransformation(source.size, source.colorField, panel))
     if (source.colorField) builder.size(40, FIELD_POSTER_HEIGHT_PX) else builder.size(source.size.width, source.size.height)
     val result = context.imageLoader.execute(builder.build()) as? SuccessResult ?: return null
     val bitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return null
@@ -175,11 +184,41 @@ private suspend fun loadBackdrop(context: Context, source: BackdropSource): Imag
 }
 
 /** Bakes the scrims in (see [bakeBackdrop]); Coil keeps the result in its memory cache. */
-private data class BackdropTransformation(val target: BackdropSize, val colorField: Boolean) : Transformation {
-    override val cacheKey = "home-backdrop-2-${target.width}-$colorField"
+private data class BackdropTransformation(
+    val target: BackdropSize, val colorField: Boolean, val panel: Boolean,
+) : Transformation {
+    override val cacheKey = if (panel) "discovery-1-${target.width}-$colorField" else "home-backdrop-2-${target.width}-$colorField"
 
     override suspend fun transform(input: Bitmap, size: CoilSize): Bitmap =
-        bakeBackdrop(input, target, colorField).toHardware()
+        if (panel) bakeDiscoveryArt(input, target, colorField).toHardware()
+        else bakeBackdrop(input, target, colorField).toHardware()
+}
+
+/** Crop once on Coil's worker. Retain the centre of the still, not the home screen's right edge. */
+private fun bakeDiscoveryArt(src: Bitmap, target: BackdropSize, colorField: Boolean): Bitmap {
+    val scale = if (colorField) 0.5f else minOf(1f, target.height / 1080f, src.height / 796f).coerceAtLeast(0.5f)
+    val w = (900 * scale).roundToInt()
+    val h = (796 * scale).roundToInt()
+    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(out)
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+    val image = if (colorField) softField(src) else src
+    canvas.drawColor(android.graphics.Color.BLACK)
+    canvas.drawBitmap(image, fillRect(image.width, image.height, w, h, false), Rect(0, 0, w, h), paint)
+    if (image !== src) image.recycle()
+    paint.shader = LinearGradient(
+        0f, 0f, 0f, h.toFloat(),
+        intArrayOf(black(.88f), black(.50f), black(.02f), black(.06f), black(.85f), black(1f)),
+        floatArrayOf(0f, .16f, .34f, .52f, .79f, .97f), Shader.TileMode.CLAMP,
+    )
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+    paint.shader = LinearGradient(
+        0f, 0f, w.toFloat(), 0f,
+        intArrayOf(black(.38f), black(0f), black(0f), black(.55f), black(1f)),
+        floatArrayOf(0f, .42f, .60f, .79f, .93f), Shader.TileMode.CLAMP,
+    )
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+    return out
 }
 
 // The bottom gradient reaches opaque black by 64%. Keep the original 16:9 coordinates
