@@ -74,6 +74,14 @@ internal fun validateRange(status: Int, span: String?, expect: Long, start: Long
 }
 
 internal class Playable(val owner: String, val host: String, val id: String, val versions: List<Version>, val resumeMs: Int)
+
+/** Only Just Player has a verified handoff for timestamps and external subtitles. */
+internal class PlayRequest(val kodi: Boolean, val startMs: Int = 0, val chinese: Boolean = false) {
+    init {
+        require(startMs >= 0)
+        require(!kodi || (startMs == 0 && !chinese))
+    }
+}
 private class Entry(val v: Version, val session: String)
 
 internal class Playback(

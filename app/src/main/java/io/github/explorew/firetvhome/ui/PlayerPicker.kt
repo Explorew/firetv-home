@@ -22,7 +22,7 @@ internal fun PlayerPicker(
     var data by remember { mutableStateOf<Playable?>(null) }
     var choice by remember { mutableStateOf<Version?>(null) }
     var chinese by remember { mutableStateOf(false) }
-    var start by remember { mutableStateOf<Int?>(null) }
+    var start by remember { mutableStateOf<PlayRequest?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     val selected = choice
@@ -42,18 +42,18 @@ internal fun PlayerPicker(
             if (loaded == null) {
                 data = activity.versions(item.id)
             } else if (selected != null && position != null) {
-                activity.play(loaded, selected, chinese, position, capture()?.takeIf { it.itemId == item.id })
+                activity.play(loaded, selected, position, capture()?.takeIf { it.itemId == item.id })
                 onDismiss()
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             error = when {
-                e is ActivityNotFoundException -> "请先安装 Just Player"
+                e is ActivityNotFoundException -> if (position?.kodi == true) "请先安装 Kodi" else "请先安装 Just Player"
                 e is CheckFailure && e.why == "no-versions" -> "没有可直放的 MKV 或 MP4"
                 e is CheckFailure && e.why in setOf("version-changed","source-changed") -> "片源已变，请重新选版本"
                 loaded == null -> "无法读取版本，请重试"
-                chinese -> "直放失败，可关闭外挂字幕重试"
+                position?.chinese == true -> "直放失败，可关闭外挂字幕重试"
                 else -> "无法直放，可返回用 Emby 打开"
             }
             start = null
@@ -79,37 +79,46 @@ internal fun PlayerPicker(
             choice = it
             chinese = it.chinese != null
         }
-        else -> ActionMenu(
-            title = title,
-            facts = listOf(selected.label, "${selected.subCount} 条字幕"),
-            actions = buildList {
-                if (loaded.resumeMs > 0 && (selected.duration <= 0 || loaded.resumeMs < selected.duration / 10_000)) {
-                    val s = loaded.resumeMs / 1000
-                    val stamp = String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
-                    add(MenuAction("resume", "从 $stamp 继续", Icons.Outlined.PlayArrow,
-                        "读取 Emby 进度", stayOpen = true) { start = loaded.resumeMs })
-                }
-                add(MenuAction("start", "从头播放", Icons.Outlined.PlayArrow, selected.detail,
-                    stayOpen = true) { start = 0 })
-                if (selected.chinese != null) {
-                    add(MenuAction("subtitle", if (chinese) "外挂中文字幕 · 开" else "外挂中文字幕 · 关",
-                        Icons.AutoMirrored.Outlined.List, "内封字幕可在播放器里切换", stayOpen = true) {
-                        chinese = !chinese
-                    })
-                }
-                add(MenuAction("versions", "更换版本", Icons.Outlined.Refresh, selected.sound,
-                    stayOpen = true) { choice = null })
-            },
-            onDismiss = onDismiss, onBack = back,
-        )
+        else -> PlayerMenu(title, selected, loaded.resumeMs, chinese, { chinese = !chinese },
+            { choice = null }, onDismiss, back) { start = it }
     }
+}
+
+@Composable
+internal fun PlayerMenu(
+    title: String, selected: Version, resumeMs: Int, chinese: Boolean, toggleSub: () -> Unit,
+    change: () -> Unit, onDismiss: () -> Unit, back: () -> Unit, play: (PlayRequest) -> Unit,
+) {
+    ActionMenu(
+        title = title,
+        facts = listOf(selected.label, "${selected.subCount} 条字幕"),
+        actions = buildList {
+            if (resumeMs > 0 && (selected.duration <= 0 || resumeMs < selected.duration / 10_000)) {
+                val s = resumeMs / 1000
+                val stamp = String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+                add(MenuAction("resume", "从 $stamp 继续", Icons.Outlined.PlayArrow,
+                    "Just Player · 读取 Emby 进度", stayOpen = true) { play(PlayRequest(false, resumeMs, chinese)) })
+            }
+            add(MenuAction("start", "Just Player · 从头播放", Icons.Outlined.PlayArrow, selected.detail,
+                stayOpen = true) { play(PlayRequest(false, chinese = chinese)) })
+            add(MenuAction("kodi", "Kodi · 从头播放", Icons.Outlined.PlayArrow, "在 Kodi 中选择内封字幕与音轨",
+                stayOpen = true) { play(PlayRequest(kodi = true)) })
+            if (selected.chinese != null) {
+                add(MenuAction("subtitle", if (chinese) "外挂中文字幕 · 开" else "外挂中文字幕 · 关",
+                    Icons.AutoMirrored.Outlined.List, "仅用于 Just Player", stayOpen = true, run = toggleSub))
+            }
+            add(MenuAction("versions", "更换版本", Icons.Outlined.Refresh, selected.sound,
+                stayOpen = true, run = change))
+        },
+        onDismiss = onDismiss, onBack = back,
+    )
 }
 
 @Composable
 internal fun VersionMenu(title: String, versions: List<Version>, onBack: () -> Unit, select: (Version) -> Unit) {
     ActionMenu(
         title = title,
-        facts = listOf("Just Player", "选择版本", "不回写进度"),
+        facts = listOf("选择版本", "不回写进度"),
         actions = versions.mapIndexed { i, v ->
             MenuAction("version$i", v.label, Icons.Outlined.PlayArrow, v.detail, stayOpen = true) { select(v) }
         },

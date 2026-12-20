@@ -1036,7 +1036,7 @@ internal fun ItemMenu(
                 actions = buildList {
                     add(MenuAction("open", "在 Emby 中打开", Icons.Outlined.PlayArrow, leavesApp = true) { onOpen(item) })
                     if ((item.type == "Movie" || item.isEpisode) && !item.missing && !item.virtual && !item.placeholder) {
-                        add(MenuAction("player", "用 Just Player 播放", Icons.AutoMirrored.Outlined.ListIcon,
+                        add(MenuAction("player", "选择版本播放", Icons.AutoMirrored.Outlined.ListIcon,
                             stayOpen = true) { choosing = true })
                     }
                     if (item.isEpisode && item.seriesId != null) {

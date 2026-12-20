@@ -11,6 +11,7 @@ import androidx.activity.viewModels
 import androidx.activity.result.contract.ActivityResultContracts
 import io.github.explorew.firetvhome.emby.PlayerStream
 import io.github.explorew.firetvhome.emby.Playable
+import io.github.explorew.firetvhome.emby.PlayRequest
 import io.github.explorew.firetvhome.emby.Version
 import io.github.explorew.firetvhome.core.BrowsePosition
 import kotlinx.coroutines.Dispatchers
@@ -54,27 +55,33 @@ class MainActivity : ComponentActivity() {
     }
 
     internal suspend fun play(
-        item: Playable, choice: Version, chinese: Boolean, start: Int, position: BrowsePosition?,
+        item: Playable, choice: Version, request: PlayRequest, position: BrowsePosition?,
     ) {
-        val open = withContext(Dispatchers.IO) { vm.emby.playback.prepare(item, choice, chinese) }
+        val open = withContext(Dispatchers.IO) { vm.emby.playback.prepare(item, choice, request.chinese) }
         check(hasWindowFocus() && lifecycle.currentState == Lifecycle.State.RESUMED)
         stopStream()
         val live = open()
         stream = live
         try {
             val view = Intent(Intent.ACTION_VIEW)
-                .setClassName("com.brouken.player", "com.brouken.player.PlayerActivity")
                 .setDataAndType(android.net.Uri.parse(live.address), choice.mime)
-                .putExtra("title", "原片播放")
-                .putExtra("position", start)
-                .putExtra("return_result", true)
-            live.sub?.let {
-                val uris = arrayOf(android.net.Uri.parse(it))
-                view.putExtra("subs", uris)
-                view.putExtra("subs.enable", uris)
-                view.putExtra("subs.name", arrayOf("中文 · SRT"))
+            if (request.kodi) {
+                // Kodi's splash activity does not return playback results. A result callback
+                // could tear down the stream before playback starts. Close on resume instead.
+                startActivity(view.setPackage("org.xbmc.kodi").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } else {
+                view.setClassName("com.brouken.player", "com.brouken.player.PlayerActivity")
+                    .putExtra("title", "原片播放")
+                    .putExtra("position", request.startMs)
+                    .putExtra("return_result", true)
+                live.sub?.let {
+                    val uris = arrayOf(android.net.Uri.parse(it))
+                    view.putExtra("subs", uris)
+                    view.putExtra("subs.enable", uris)
+                    view.putExtra("subs.name", arrayOf("中文 · SRT"))
+                }
+                external.launch(view)
             }
-            external.launch(view)
             lastPlayer = "launched"
             vm.openingDetails(position)
         } catch (e: Exception) {
@@ -172,6 +179,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (stream != null) lastPlayer = "resumed " + stream?.stats().orEmpty()
         stopStream()
         vm.onResume()
         HomeRedirectService.onHomeShown(this)

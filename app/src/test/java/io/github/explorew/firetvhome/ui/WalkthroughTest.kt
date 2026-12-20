@@ -274,6 +274,19 @@ class WalkthroughTest {
     }
 
     @Test
+    fun playerTargets() = snap("72_player_targets", focus = "menu:kodi", menu = "player") {
+        HomeScreen(state = library, actions = FakeActions, onOpenSettings = {}, onOpenSearch = {},
+            onPhoneLogin = {}, onManualLogin = {})
+        val selected = io.github.explorew.firetvhome.emby.Version(kotlinx.serialization.json.Json.parseToJsonElement("""
+            {"Container":"mkv","Size":26820000000,"Bitrate":22500000,"MediaStreams":[
+            {"Type":"Video","Width":3840,"Height":1608,"ExtendedVideoType":"DolbyVision","Codec":"hevc"},
+            {"Type":"Audio","Codec":"truehd","Channels":8},
+            {"Type":"Subtitle","Index":3,"IsExternal":true,"Language":"chi","Codec":"srt"}]}
+        """) as kotlinx.serialization.json.JsonObject)
+        PlayerMenu("极昼", selected, 418000, true, {}, {}, {}, {}) {}
+    }
+
+    @Test
     fun home17AppMenu() = home("17_long_press_app", library, focus = "menu:open", scroll = 4, menu = "app:video")
 
     /** 接着看 with titles that have only a poster, and one with no artwork at all. */

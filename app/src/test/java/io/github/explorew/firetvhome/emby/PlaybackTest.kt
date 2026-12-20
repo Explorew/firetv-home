@@ -11,6 +11,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackTest {
+    @Test fun kodiStartsFromZeroAndDoesNotRequestTheOtherPlayersSubtitles() {
+        val kodi = PlayRequest(kodi = true)
+        assertEquals(0, kodi.startMs)
+        assertFalse(kodi.chinese)
+        assertThrows(IllegalArgumentException::class.java) { PlayRequest(true, 1000) }
+        assertThrows(IllegalArgumentException::class.java) { PlayRequest(true, chinese = true) }
+        assertThrows(IllegalArgumentException::class.java) { PlayRequest(false, -1) }
+        assertTrue(PlayRequest(false, 1000, true).chinese)
+    }
+
     private fun movie(id: String) = Version(Json.parseToJsonElement("""
         {"Id":"$id","Size":4500000000,"RunTimeTicks":36000000000,"Bitrate":10103000,
         "MediaStreams":[{"Type":"Video","Width":3840,"Height":1608,"Codec":"hevc"},
