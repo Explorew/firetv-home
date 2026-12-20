@@ -134,15 +134,24 @@ class EmbyClient(
 
     internal suspend fun moviesByTmdb(ids: List<Long>): List<EmbyItem> = byTmdb(ids, "Movie")
 
+    internal suspend fun chartMovies(ids: List<io.github.explorew.firetvhome.core.FilmId>): List<EmbyItem> {
+        require(ids.size in 1..20)
+        return byProviders(ids.joinToString(",") { "tmdb.${it.tmdb},imdb.${it.imdb}" }, "Movie")
+    }
+
     private suspend fun byTmdb(ids: List<Long>, type: String): List<EmbyItem> {
         require(ids.size in 1..40 && ids.all { it > 0 })
+        return byProviders(ids.joinToString(",") { "tmdb.$it" }, type)
+    }
+
+    private suspend fun byProviders(providers: String, type: String): List<EmbyItem> {
         val fields = if (type == "Movie") listFields + mapOf(
             "Fields" to listFields.getValue("Fields") + ",MediaSourceCount",
             "IsPlaceHolder" to "false", "IsUnaired" to "false", "MediaTypes" to "Video",
         ) else listFields
         return items("/emby/Users/$userId/Items", fields + mapOf(
             "Recursive" to "true", "IncludeItemTypes" to type,
-            "AnyProviderIdEquals" to ids.joinToString(",") { "tmdb.$it" }, "Limit" to "60",
+            "AnyProviderIdEquals" to providers, "Limit" to "60",
         ))
     }
 

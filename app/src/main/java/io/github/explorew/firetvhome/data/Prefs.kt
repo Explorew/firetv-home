@@ -88,6 +88,10 @@ class Prefs(context: Context) {
         get() = sp.getString("dismissed_ids", "").orEmpty().split(',').filter { it.isNotBlank() }
         set(value) = sp.edit().putString("dismissed_ids", value.distinct().take(500).joinToString(",")).apply()
 
+    internal var discoverySelection: String?
+        get() = sp.getString("discovery_selection", null)
+        set(value) = sp.edit().putString("discovery_selection", value).apply()
+
     var recommendationsJson: String?
         get() = sp.getString("rec_json", null)
         set(value) = sp.edit().putString("rec_json", value).apply()
@@ -133,6 +137,7 @@ class Prefs(context: Context) {
             .remove("rec_time")
             .remove("premieres_json")
             .remove("dismissed_ids")
+            .remove("discovery_selection")
             .apply()
     }
 

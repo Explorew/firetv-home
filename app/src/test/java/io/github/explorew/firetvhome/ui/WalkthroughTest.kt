@@ -1,6 +1,8 @@
 package io.github.explorew.firetvhome.ui
 
 import io.github.explorew.firetvhome.core.DiscoveryBoard
+import io.github.explorew.firetvhome.core.Selection
+import io.github.explorew.firetvhome.core.MovieSource
 import io.github.explorew.firetvhome.core.DiscoveryEntry
 import io.github.explorew.firetvhome.data.Shelf
 
@@ -486,7 +488,7 @@ class WalkthroughTest {
     }
 
     @Test
-    fun discoveryPicker() = snap("59_discovery_picker", menu = "boards") {
+    fun discoveryPicker() = snap("59_discovery_picker", focus = "board:source", menu = "boards") {
         DiscoverySample(recommended + latest)
     }
 
@@ -543,19 +545,23 @@ class WalkthroughTest {
     }
 
     @Test
-    fun discoveryEpisode() = snap("63_discovery_episode", focus = "item:e1") {
-        val episode = resume.first().copy(
-            seriesName = "山海之间：夏天的最后一班渡船和回不去的故乡",
-            overview = "渡口停航前，林遥想再坐一次父亲的船。".repeat(4),
-        )
-        val entries = (listOf(episode) + nextUp).mapIndexed { i, item -> DiscoveryEntry(item, i + 1) }
-        DiscoveryScreen(DiscoveryBoard.SHOWS, Shelf(entries), true, FakeActions, {}, {}, {})
+    fun discoveryOffline() = snap("63_discovery_douban", focus = "board:ANIMATION", menu = "boards") {
+        val entries = recommended.mapIndexed { i, item -> DiscoveryEntry(item, i + 1) }
+        DiscoveryScreen(Selection(MovieSource.DOUBAN, DiscoveryBoard.ROMANCE), Shelf(entries),
+            true, FakeActions, {}, {}, {}, dates = mapOf(MovieSource.DOUBAN to "2026-03-21"))
+    }
+
+    @Test
+    fun discoveryImdb() = snap("69_discovery_imdb", focus = "board:source", menu = "boards") {
+        val entries = recommended.mapIndexed { i, item -> DiscoveryEntry(item, i + 1) }
+        DiscoveryScreen(Selection(MovieSource.IMDB), Shelf(entries),
+            true, FakeActions, {}, {}, {}, dates = mapOf(MovieSource.IMDB to "2025-08-20"))
     }
 
     @Composable
     private fun DiscoverySample(items: List<EmbyItem>) {
         val entries = items.mapIndexed { i, item -> DiscoveryEntry(item, i + 1, 9.0 - i * .08) }
-        DiscoveryScreen(DiscoveryBoard.MOVIES, Shelf(entries), true, FakeActions, {}, {}, {})
+        DiscoveryScreen(Selection(), Shelf(entries), true, FakeActions, {}, {}, {})
     }
 
     private fun home(name: String, state: HomeState, focus: String? = null, scroll: Int = 0, menu: String? = null) =

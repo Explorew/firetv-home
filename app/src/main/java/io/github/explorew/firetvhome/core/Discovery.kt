@@ -5,12 +5,14 @@ import io.github.explorew.firetvhome.art.tmdbRefOf
 import io.github.explorew.firetvhome.emby.EmbyItem
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.Serializable
 
 internal enum class DiscoveryBoard(val title: String, val genre: Int? = null) {
-    MOVIES("片库高分"), SHOWS("新剧与新季"), DRAMA("剧情", 18), ROMANCE("爱情", 10749),
+    MOVIES("全部类型"), DRAMA("剧情", 18), ROMANCE("爱情", 10749),
     ACTION("动作", 28), SCIENCE("科幻", 878), MYSTERY("悬疑", 9648), ANIMATION("动画", 16),
 }
 
+@Serializable
 internal data class DiscoveryEntry(val item: EmbyItem, val rank: Int, val score: Double? = null) {
     // An episode stands in for its season. Playing that one episode does not finish the season.
     val showWatched: Boolean get() = !item.isEpisode && item.userData?.played == true
@@ -39,7 +41,6 @@ internal object Discovery {
         library: suspend (List<Long>) -> List<EmbyItem>,
         publish: (List<DiscoveryEntry>) -> Unit,
     ) {
-        require(board != DiscoveryBoard.SHOWS)
         val seen = mutableSetOf<Long>()
         val shown = mutableSetOf<String>()
         val result = mutableListOf<DiscoveryEntry>()

@@ -97,7 +97,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
     private val tmdbConfig = TmdbConfig(app)
     val emby = EmbyClient(prefs)
-    internal val discovery = DiscoveryCatalog(prefs, tmdbConfig, emby)
+    internal val discovery = DiscoveryCatalog(app, prefs, tmdbConfig, emby)
     val push = PushRepository(app, emby)
 
     private var prepared = if (prefs.isLoggedIn) loadPrepared() else null

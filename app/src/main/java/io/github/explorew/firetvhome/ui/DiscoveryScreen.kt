@@ -8,8 +8,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -17,11 +17,9 @@ import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.List as ListIcon
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.Snapshot
@@ -52,15 +50,17 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import io.github.explorew.firetvhome.HomeState
 import io.github.explorew.firetvhome.HomeViewModel
-import io.github.explorew.firetvhome.RowKind
 import io.github.explorew.firetvhome.core.Discovery
 import io.github.explorew.firetvhome.core.DiscoveryBoard
 import io.github.explorew.firetvhome.core.DiscoveryEntry
+import io.github.explorew.firetvhome.core.FilmChart
+import io.github.explorew.firetvhome.core.MovieSource
+import io.github.explorew.firetvhome.core.Selection
 import io.github.explorew.firetvhome.data.Shelf
+import io.github.explorew.firetvhome.data.filtered
 import io.github.explorew.firetvhome.emby.EmbyItem
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -87,21 +87,25 @@ internal val Compass by lazy {
 internal fun DiscoveryRoute(vm: HomeViewModel, state: HomeState, actions: HomeActions, onBack: () -> Unit) {
     val catalog = vm.discovery
     val shelves by catalog.shelves.collectAsStateWithLifecycle()
-    val shows = state.rows.firstOrNull { it.kind == RowKind.PREMIERES }?.items.orEmpty()
-    var board by rememberSaveable { mutableStateOf(DiscoveryBoard.MOVIES) }
-    var retry by remember(board) { mutableIntStateOf(0) }
+    val dates by catalog.dates.collectAsStateWithLifecycle()
+    var board by rememberSaveable { mutableStateOf(catalog.selection) }
+    var retry by remember(board.key) { mutableIntStateOf(0) }
     val owner = LocalLifecycleOwner.current
-    LaunchedEffect(board, retry, owner) {
+    LaunchedEffect(catalog) { catalog.readDates() }
+    LaunchedEffect(board.key, retry, owner) {
         owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            catalog.load(board, force = retry > 0 && shelves[board]?.error != null)
+            catalog.load(board.key, force = retry > 0 && catalog.shelves.value[board.key]?.error != null)
         }
     }
-    val shelf = if (board == DiscoveryBoard.SHOWS) {
-        remember(shows) { Shelf(shows.mapIndexed { i, item -> DiscoveryEntry(item, i + 1) }) }
-    } else shelves[board] ?: Shelf(loading = true)
+    val shelf = remember(board, shelves[board.key]) { shelves[board.key]?.filtered(board) ?: Shelf(loading = true) }
     DiscoveryScreen(
         board, shelf, state.showBackdrops, actions,
-        onBoard = { board = it }, onRetry = { retry++ }, onBack = onBack,
+        onBoard = {
+            catalog.selection = it
+            board = it
+            Log.d("Discovery", "apply ${it.source} ${it.board}")
+        }, onRetry = { retry++ }, onBack = onBack,
+        dates = dates, available = shelves,
     )
 }
 
@@ -116,13 +120,15 @@ private val GridWidth = CardSizes.PosterWidth * Discovery.COLUMNS + Gutter * (Di
 
 @Composable
 internal fun DiscoveryScreen(
-    board: DiscoveryBoard,
+    board: Selection,
     shelf: Shelf,
     showBackdrops: Boolean,
     actions: HomeActions,
-    onBoard: (DiscoveryBoard) -> Unit,
+    onBoard: (Selection) -> Unit,
     onRetry: () -> Unit,
     onBack: () -> Unit,
+    dates: Map<MovieSource, String> = emptyMap(),
+    available: Map<Selection, Shelf> = emptyMap(),
 ) {
     val live = LocalPreviewImages.current == null
     val preview = LocalPreviewFocus.current
@@ -133,6 +139,12 @@ internal fun DiscoveryScreen(
     val home = remember { FocusRequester() }
     val previewPicker = LocalPreviewMenu.current == "boards"
     val picker = remember { MutableTransitionState(previewPicker) }
+    var draft by remember { mutableStateOf<Selection?>(null) }
+    // Preview only already resolved shelves. Paging through the menu never fans out network requests.
+    val sample = remember(draft, available, board, picker.targetState) {
+        draft?.takeIf { picker.targetState && it != board }?.let { available[it.key]?.filtered(it) }
+            ?.entries?.takeIf { it.isNotEmpty() }
+    }
     var openedFromHeader by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<EmbyItem?>(null) }
     val memory = remember(board) { FocusMemory() }
@@ -142,7 +154,7 @@ internal fun DiscoveryScreen(
             ?: Snapshot.withoutReadObservation { remembered.intValue }
     }
     // Stable requesters for all indices, including a partially filled final row.
-    val cards = remember(board) { List(Discovery.LIMIT) { FocusRequester() } }
+    val cards = remember(board) { List(FilmChart.SIZE) { FocusRequester() } }
     val emptyButton = remember { FocusRequester() }
     val current = remember(board) { mutableStateOf(entries.getOrNull(first)) }
     val settled = remember { mutableStateOf(current.value) }
@@ -202,7 +214,7 @@ internal fun DiscoveryScreen(
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (showBackdrops) {
             BackdropLayer(
-                sources = { size -> settled.value?.item?.let { backdropSources(it, size, actions) }.orEmpty() },
+                sources = { size -> (sample?.firstOrNull() ?: settled.value)?.item?.let { backdropSources(it, size, actions) }.orEmpty() },
                 modifier = Modifier.size(450.dp, 398.dp),
                 panel = true,
             )
@@ -212,18 +224,29 @@ internal fun DiscoveryScreen(
             Modifier.padding(start = 55.dp).width(325.dp).height(GridBottom + 3.dp),
             contentAlignment = Alignment.BottomStart,
         ) {
-            HeroTransition({ if (picker.targetState || picker.currentState) null else settled.value }) { entry ->
+            HeroTransition({ sample?.firstOrNull() ?: settled.value }) { entry ->
                 if (entry != null) DiscoveryDetails(entry)
             }
         }
         CompositionLocalProvider(LocalFocusMemory provides memory) {
-            key(board) {
-                if (entries.isNotEmpty()) {
+            key(board, sample != null) {
+                if (entries.isNotEmpty() || sample != null) {
+                    // A cached preview can replace a scrolled grid. Recreate the previous viewport
+                    // around its last focus so that the gear's Right/Down always has a live target.
+                    val initial = remember {
+                        when {
+                            sample != null -> 0
+                            !live -> first
+                            else -> Snapshot.withoutReadObservation { remembered.intValue }.coerceIn(0, entries.lastIndex)
+                        }
+                    }
                     PosterGrid(
-                        entries, first, cards, heading, posterPx, actions,
+                        sample ?: entries, initial, cards, heading, posterPx, actions,
                         onFocus = { index ->
-                            remembered.intValue = index
-                            current.value = entries[index]
+                            if (sample == null && index in entries.indices) {
+                                remembered.intValue = index
+                                current.value = entries[index]
+                            }
                         },
                         onOpen = openItem,
                         onMenu = { menu = it },
@@ -234,10 +257,7 @@ internal fun DiscoveryScreen(
                             Text("正在匹配片库…", style = TvType.Body, color = Palette.Subtle)
                         } else {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                val message = when {
-                                    board == DiscoveryBoard.SHOWS -> "暂时没有符合条件的新剧或新季"
-                                    else -> "片库里暂时没有匹配的影片"
-                                }
+                                val message = "片库里暂时没有匹配的影片"
                                 Text(shelf.error ?: message, style = TvType.Body, color = Palette.Subtle)
                                 Spacer(Modifier.height(16.dp))
                                 PillButton(
@@ -245,6 +265,7 @@ internal fun DiscoveryScreen(
                                     onClick = {
                                         if (shelf.error != null) onRetry() else {
                                             openedFromHeader = false
+                                            draft = board
                                             picker.targetState = true
                                         }
                                     },
@@ -262,24 +283,29 @@ internal fun DiscoveryScreen(
                 modifier = Modifier.padding(start = GridLeft, top = GridBottom + 15.dp))
         }
         DiscoveryHeader(
-            board, home, heading,
+            home, heading,
             onHome = onBack,
             choose = {
                 openedFromHeader = true
+                draft = board
                 picker.targetState = true
             },
             returnToGrid = { focusGrid() },
         )
+        val slidePx = with(LocalDensity.current) { 32.dp.roundToPx() }
         AnimatedVisibility(
             visibleState = picker,
-            enter = fadeIn(Motion.enter(Motion.MENU_IN_MS)) +
-                slideInVertically(Motion.enter(Motion.MENU_IN_MS)) { -it / 18 },
-            exit = fadeOut(Motion.exit(Motion.MENU_OUT_MS)) +
-                slideOutVertically(Motion.exit(Motion.MENU_OUT_MS)) { -it / 18 },
+            enter = fadeIn(Motion.enter(Motion.MENU_IN_MS)),
+            exit = fadeOut(Motion.exit(Motion.MENU_OUT_MS)),
         ) {
-            BoardPicker(board, entries.size) {
-                picker.targetState = false
-                if (it == board) focusGrid() else onBoard(it)
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .62f)), Alignment.CenterEnd) {
+                BoardPicker(board, dates, Modifier.animateEnterExit(
+                    enter = slideInHorizontally(Motion.enter(Motion.MENU_IN_MS)) { slidePx },
+                    exit = slideOutHorizontally(Motion.exit(Motion.MENU_OUT_MS)) { slidePx },
+                ), onPreview = { draft = it }) {
+                    picker.targetState = false
+                    if (it == board) focusGrid() else onBoard(it)
+                }
             }
         }
         menu?.let { item ->
@@ -421,7 +447,6 @@ private fun DiscoveryDetails(entry: DiscoveryEntry) {
 
 @Composable
 private fun DiscoveryHeader(
-    board: DiscoveryBoard,
     home: FocusRequester,
     heading: FocusRequester,
     onHome: () -> Unit,
@@ -448,8 +473,8 @@ private fun DiscoveryHeader(
                 }.then(goDown),
         )
         Spacer(Modifier.width(10.dp))
-        HeaderButton(
-            choose, "board",
+        RoundButton(
+            Icons.Outlined.Settings, "选片设置", choose, "board",
             Modifier.focusRequester(heading)
                 .onFocusChanged { if (it.isFocused) Log.d("Discovery", "board button focused") }
                 .focusProperties {
@@ -467,68 +492,87 @@ private fun DiscoveryHeader(
                         else -> false
                     }
                 }
-                .then(goDown).height(30.dp),
-        ) { ink ->
-            Row(Modifier.padding(start = 10.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.AutoMirrored.Outlined.ListIcon, "切换片单", tint = ink, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(board.title, style = TvType.TabLabel, color = ink)
-            }
-        }
+                .then(goDown),
+        )
         Spacer(Modifier.weight(1f))
         Clock()
     }
 }
 
 @Composable
-private fun BoardPicker(board: DiscoveryBoard, count: Int, select: (DiscoveryBoard) -> Unit) {
+private fun BoardPicker(
+    board: Selection,
+    dates: Map<MovieSource, String>,
+    modifier: Modifier,
+    onPreview: (Selection) -> Unit,
+    select: (Selection) -> Unit,
+) {
     val request = remember { FocusRequester() }
     val preview = LocalPreviewMenu.current != null
+    var source by remember { mutableStateOf(board.source) }
+    val selected = if (board.source == source) board.board else DiscoveryBoard.MOVIES
+    val stamp = dates[source]
+    fun cycle(step: Int) {
+        source = source.step(step)
+        onPreview(Selection(source, if (board.source == source) board.board else DiscoveryBoard.MOVIES))
+        Log.d("Discovery", "source=$source")
+    }
     LaunchedEffect(Unit) {
         if (!preview) {
             request.requestFocus()
             Log.d("Discovery", "picker focused")
         }
     }
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .44f))) {
-        Column(
-            Modifier.padding(start = 95.dp, top = 75.dp).width(198.dp)
-                .background(Palette.Panel, RoundedCornerShape(14.dp))
-                .focusGroup().padding(8.dp),
-        ) {
-            DiscoveryBoard.entries.forEach { option ->
-                if (option == DiscoveryBoard.DRAMA) {
-                    Spacer(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
-                        .height(1.dp).background(Palette.Fill))
-                }
-                val selected = option == board
-                var focused by remember { mutableStateOf(preview && selected) }
-                val ink = if (focused) Color.Black else Color.White
-                Row(
-                    Modifier.fillMaxWidth().height(43.dp)
-                        .then(if (selected) Modifier.focusRequester(request) else Modifier)
-                        .focusProperties {
-                            left = FocusRequester.Cancel
-                            right = FocusRequester.Cancel
-                            if (option == DiscoveryBoard.entries.first()) up = FocusRequester.Cancel
-                            if (option == DiscoveryBoard.entries.last()) down = FocusRequester.Cancel
+    Column(
+        modifier.width(380.dp).fillMaxHeight().background(Palette.Panel)
+            .focusGroup().padding(horizontal = 40.dp).padding(top = 32.dp),
+    ) {
+        Text("选片设置", style = TvType.PanelTitle.copy(letterSpacing = titleTracking("选片设置")), color = Palette.Text)
+        Spacer(Modifier.height(18.dp))
+        SettingRow(
+            title = "推荐来源",
+            value = source.title,
+            description = "按确认键切换到 ${source.step(1).title}",
+            previewKey = "board:source",
+            onClick = { cycle(1) },
+            modifier = Modifier.height(66.dp).focusRequester(request)
+                .focusProperties { up = FocusRequester.Cancel; left = FocusRequester.Cancel; right = FocusRequester.Cancel }
+                .onFocusChanged { if (it.isFocused) onPreview(Selection(source, selected)) }
+                .onPreviewKeyEvent {
+                    if (it.key != Key.DirectionLeft && it.key != Key.DirectionRight) false
+                    else {
+                        if (it.type == KeyEventType.KeyDown && it.nativeKeyEvent.repeatCount == 0) {
+                            cycle(if (it.key == Key.DirectionLeft) -1 else 1)
                         }
-                        .background(if (focused) Color.White else Color.Transparent, RoundedCornerShape(8.dp))
-                        .onFocusChanged { focused = it.isFocused || (preview && selected) }
-                        .dpadClickable(click = { select(option) })
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(option.title, style = TvType.SettingTitle, color = ink, modifier = Modifier.weight(1f))
-                    if (selected) {
-                        if (count > 0) Text(
-                            "$count 部", style = TvType.Note, color = ink.copy(alpha = .65f),
-                            modifier = Modifier.padding(end = 10.dp),
-                        )
-                        Icon(Icons.Outlined.Check, "当前片单", tint = ink, modifier = Modifier.size(18.dp))
+                        true
                     }
-                }
+                },
+        )
+        SectionLabel("影片类型", Modifier.padding(top = 10.dp, bottom = 4.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            DiscoveryBoard.entries.forEach { genre ->
+                val choice = Selection(source, genre)
+                SettingRow(
+                    title = genre.title,
+                    value = if (selected == genre) "已选" else null,
+                    previewKey = "board:$genre",
+                    onClick = { select(choice) },
+                    modifier = Modifier.height(40.dp)
+                        .focusProperties {
+                            left = request
+                            right = FocusRequester.Cancel
+                            if (genre == DiscoveryBoard.entries.last()) down = FocusRequester.Cancel
+                        }
+                        .onFocusChanged { if (it.isFocused) onPreview(choice) },
+                )
             }
+        }
+        if (source != MovieSource.LIBRARY) {
+            Text(
+                stamp?.let { "榜单截至 $it" } ?: "尚未导入该榜单",
+                style = TvType.Hint, color = Palette.Subtle,
+                modifier = Modifier.padding(start = 18.dp, top = 6.dp),
+            )
         }
     }
 }
