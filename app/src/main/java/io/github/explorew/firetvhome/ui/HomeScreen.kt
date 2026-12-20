@@ -309,15 +309,12 @@ fun HomeScreen(
 
             // Rows never scroll themselves into view. A row that gains focus snaps its top to
             // the top of the list instead, so the row above is always fully out of sight.
+            val listState = rememberLazyListState(initialFirstVisibleItemIndex = LocalPreviewScroll.current)
             val listScope = rememberCoroutineScope()
-            val alignment = remember(listScope) { HomeRowAlignment(listScope) }
-            val listState = rememberLazyListState(
-                initialFirstVisibleItemIndex = LocalPreviewScroll.current,
-                prefetchStrategy = alignment,
-            )
+            val alignment = remember(listState, listScope) { HomeRowAlignment(listState, listScope) }
             val alignRow: (Int) -> Modifier = { index ->
                 Modifier.onFocusChanged { focusState ->
-                    if (focusState.hasFocus) alignment.align(listState, index)
+                    if (focusState.hasFocus) alignment.align(index)
                 }
             }
             CompositionLocalProvider(LocalBringIntoViewSpec provides NoBringIntoView) {

@@ -64,9 +64,9 @@ class RowFocusTest {
         val view = ComposeView(paparazzi.context)
         view.setContent {
             val manager = LocalFocusManager.current
+            val state = rememberLazyListState()
             val scope = rememberCoroutineScope()
-            val alignment = remember { HomeRowAlignment(scope) }
-            val state = rememberLazyListState(prefetchStrategy = alignment)
+            val alignment = remember { HomeRowAlignment(state, scope) }
             CompositionLocalProvider(LocalBringIntoViewSpec provides NoBringIntoView) {
                 LazyColumn(
                     state = state,
@@ -75,7 +75,7 @@ class RowFocusTest {
                 ) {
                     items(4, key = { it }) { row ->
                         CardRow("行$row", null, 8.dp, modifier = Modifier.onFocusChanged {
-                            if (it.hasFocus) alignment.align(state, row)
+                            if (it.hasFocus) alignment.align(row)
                         }) {
                             item {
                                 Box(Modifier.size(if (row == 0) 88.dp else 44.dp, 56.dp)

@@ -48,12 +48,7 @@ import coil.request.SuccessResult
 import coil.size.Precision
 import coil.size.Scale
 import coil.transform.Transformation
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -111,20 +106,23 @@ internal fun BackdropLayer(sources: (BackdropSize) -> List<BackdropSource>, modi
     val currentSources by rememberUpdatedState(sources)
     if (previews == null) {
         LaunchedEffect(frames) {
-            snapshotFlow { target?.let(currentSources).orEmpty() }
-                .distinctUntilChanged()
-                .fadeLatestBackdrop(load = { candidates ->
-                    // A missing still must not leave the previous movie behind the new title.
-                    candidates.firstNotNullOfOrNull { loadBackdrop(context, it) }
-                }) { next ->
-                    if (!sameBitmap(next, frames.front)) {
-                        frames.back = frames.front
-                        frames.front = next
-                        frames.fade.snapTo(0f)
-                        frames.fade.animateTo(1f, tween(Motion.BACKDROP_MS, easing = LinearEasing))
-                        frames.back = null
+            val ready = Channel<ImageBitmap?>(Channel.CONFLATED)
+            launch {
+                snapshotFlow { target?.let(currentSources).orEmpty() }
+                    .distinctUntilChanged()
+                    .collectLatest { candidates ->
+                        // A missing still must not leave the previous movie behind the new title.
+                        ready.send(candidates.firstNotNullOfOrNull { loadBackdrop(context, it) })
                     }
-                }
+            }
+            for (next in ready) {
+                if (sameBitmap(next, frames.front)) continue
+                frames.back = frames.front
+                frames.front = next
+                frames.fade.snapTo(0f)
+                frames.fade.animateTo(1f, tween(Motion.BACKDROP_MS, easing = LinearEasing))
+                frames.back = null
+            }
         }
     }
     Spacer(
@@ -148,24 +146,6 @@ internal fun BackdropLayer(sources: (BackdropSize) -> List<BackdropSource>, modi
                 if (front != null) drawStill(front, left, bottom, t)
             },
     )
-}
-
-/**
- * Load while the last fade runs. A newer target cancels both an obsolete load and a
- * ready frame waiting for its turn. A fade that has started belongs to the layer's
- * scope, so it finishes smoothly even if the next picture takes a long time to load.
- */
-internal suspend fun <S, T> Flow<S>.fadeLatestBackdrop(
-    load: suspend (S) -> T,
-    fade: suspend (T) -> Unit,
-) = coroutineScope {
-    var active: Job? = null
-    collectLatest { source ->
-        val frame = load(source)
-        active?.join()
-        currentCoroutineContext().ensureActive()
-        active = launch(start = CoroutineStart.UNDISPATCHED) { fade(frame) }
-    }
 }
 
 private fun sameBitmap(a: ImageBitmap?, b: ImageBitmap?): Boolean =
