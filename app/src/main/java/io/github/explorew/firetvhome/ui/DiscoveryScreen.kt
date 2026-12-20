@@ -19,7 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.Snapshot
@@ -232,7 +232,7 @@ internal fun DiscoveryScreen(
             key(board, sample != null) {
                 if (entries.isNotEmpty() || sample != null) {
                     // A cached preview can replace a scrolled grid. Recreate the previous viewport
-                    // around its last focus so that the gear's Right/Down always has a live target.
+                    // around its last focus so Right/Down from the menu button has a live target.
                     val initial = remember {
                         when {
                             sample != null -> 0
@@ -474,7 +474,7 @@ private fun DiscoveryHeader(
         )
         Spacer(Modifier.width(10.dp))
         RoundButton(
-            Icons.Outlined.Settings, "选片设置", choose, "board",
+            Icons.Outlined.Menu, "选片设置", choose, "board",
             Modifier.focusRequester(heading)
                 .onFocusChanged { if (it.isFocused) Log.d("Discovery", "board button focused") }
                 .focusProperties {
