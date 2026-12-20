@@ -482,27 +482,44 @@ class WalkthroughTest {
 
     @Test
     fun discoveryGrid() = snap("58_discovery", focus = "item:r3") {
-        discovery(recommended + latest)
+        DiscoverySample(recommended + latest)
     }
 
     @Test
     fun discoveryPicker() = snap("59_discovery_picker", menu = "boards") {
-        discovery(recommended + latest)
+        DiscoverySample(recommended + latest)
     }
 
     @Test
     fun discoveryEnd() = snap("60_discovery_end", focus = "item:r9") {
-        discovery(recommended.dropLast(1) + recommended.last().copy(
+        DiscoverySample(recommended.dropLast(1) + recommended.last().copy(
             name = "一个很长的电影标题与它的特别放映版本",
             overview = "出发前的最后一夜，她决定回到小时候住过的房子。推开门才发现，那个十年前消失的房间还在原来的地方。".repeat(2),
         ))
     }
 
     @Test
-    fun discoveryEmpty() = snap("61_discovery_empty") { discovery(emptyList()) }
+    fun discoveryEmpty() = snap("61_discovery_empty") { DiscoverySample(emptyList()) }
+
+    @Test
+    fun discoveryShortSynopsis() = snap("62_discovery_short", focus = "item:r3") {
+        DiscoverySample(recommended.map {
+            if (it.id == "r3") it.copy(overview = "极昼下的小镇，一封迟来的信。") else it
+        })
+    }
+
+    @Test
+    fun discoveryEpisode() = snap("63_discovery_episode", focus = "item:e1") {
+        val episode = resume.first().copy(
+            seriesName = "山海之间：夏天的最后一班渡船和回不去的故乡",
+            overview = "渡口停航前，林遥想再坐一次父亲的船。".repeat(4),
+        )
+        val entries = (listOf(episode) + nextUp).mapIndexed { i, item -> DiscoveryEntry(item, i + 1) }
+        DiscoveryScreen(DiscoveryBoard.SHOWS, Shelf(entries), true, FakeActions, {}, {}, {})
+    }
 
     @Composable
-    private fun discovery(items: List<EmbyItem>) {
+    private fun DiscoverySample(items: List<EmbyItem>) {
         val entries = items.mapIndexed { i, item -> DiscoveryEntry(item, i + 1, 9.0 - i * .08) }
         DiscoveryScreen(DiscoveryBoard.MOVIES, Shelf(entries), true, FakeActions, {}, {}, {})
     }

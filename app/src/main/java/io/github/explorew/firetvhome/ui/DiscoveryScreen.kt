@@ -107,11 +107,12 @@ internal fun DiscoveryRoute(vm: HomeViewModel, state: HomeState, actions: HomeAc
 }
 
 private val GridLeft = 410.dp
-private val GridTop = 100.dp
+private val GridTop = 124.dp
 private val Gutter = 18.dp
 private val RowInset = 11.dp
 private val RowHeight = CardSizes.PosterHeight + RowInset * 2
 private val GridHeight = RowHeight * Discovery.ROWS
+private val GridBottom = GridTop + GridHeight - RowInset * 2
 private val GridWidth = CardSizes.PosterWidth * Discovery.COLUMNS + Gutter * (Discovery.COLUMNS - 1)
 
 @Composable
@@ -207,7 +208,11 @@ internal fun DiscoveryScreen(
                 panel = true,
             )
         }
-        Box(Modifier.padding(start = 55.dp, top = 285.dp).width(325.dp)) {
+        // Match the last line of ink to the unscaled posters, leaving room for type descenders.
+        Box(
+            Modifier.padding(start = 55.dp).width(325.dp).height(GridBottom + 3.dp),
+            contentAlignment = Alignment.BottomStart,
+        ) {
             HeroTransition({ settled.value }) { entry -> if (entry != null) DiscoveryDetails(entry) }
         }
         CompositionLocalProvider(LocalFocusMemory provides memory) {
@@ -261,7 +266,7 @@ internal fun DiscoveryScreen(
         }
         if (entries.isNotEmpty() && shelf.error != null) {
             Text("仅显示已加载的影片", style = TvType.Note, color = Palette.Subtle,
-                modifier = Modifier.padding(start = GridLeft, top = 474.dp))
+                modifier = Modifier.padding(start = GridLeft, top = GridBottom + 15.dp))
         }
         DiscoveryHeader(
             board, filter, entries.size, heading, tabs,
@@ -376,40 +381,51 @@ private fun DiscoveryDetails(entry: DiscoveryEntry) {
     val label = if (item.isEpisode) {
         item.seasonNumber?.let { "第 $it 季" } ?: "新剧与新季"
     } else "第 ${entry.rank} 名"
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = TvType.TabLabel, color = Color.White.copy(alpha = .86f))
-        Spacer(Modifier.width(12.dp))
-        Spacer(Modifier.size(36.dp, 1.dp).background(Palette.Faint))
-    }
     val name = item.displayTitle
+    val facts = mediaFacts(item)
+    val score = entry.score?.let { String.format(Locale.ROOT, "%.1f 分", it) }
+    val synopsis = item.overview?.trim()?.takeIf { it.isNotBlank() } ?: item.episodeLabel
     val size = when {
         name.length <= 6 -> 44
         name.length <= 9 -> 33
-        else -> 27
+        name.length <= 12 -> 25
+        else -> 23
     }
-    Text(
-        name, modifier = Modifier.padding(top = 7.dp),
-        style = TvType.HeroTitle.copy(fontSize = size.sp, lineHeight = (size + 6).sp, letterSpacing = titleTracking(name)),
-        color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
-    )
-    val facts = mediaFacts(item)
-    val score = entry.score?.let { String.format(Locale.ROOT, "%.1f 分", it) }
-    Row(Modifier.padding(top = 9.dp), horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-        Text(
-            facts.joinToString("   "), style = TvType.PanelFacts, color = Color.White.copy(alpha = .76f),
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
-        )
-        if (score != null) Text(
-            score, style = TvType.PanelFacts, color = Color.White.copy(alpha = .83f),
-            maxLines = 1, modifier = Modifier.alignByBaseline(),
+    // Pin the two outside edges. Shorter synopses leave more space between groups.
+    Column(
+        Modifier.width(325.dp).height(if (synopsis == null) 122.dp else 195.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = TvType.TabLabel, color = Color.White.copy(alpha = .86f))
+            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.size(36.dp, 1.dp).background(Palette.Faint))
+        }
+        Box(Modifier.height(60.dp), contentAlignment = Alignment.CenterStart) {
+            Text(
+                name,
+                style = TvType.HeroTitle.copy(
+                    fontSize = size.sp, lineHeight = (size + 3).sp, letterSpacing = titleTracking(name),
+                ),
+                color = Color.White, maxLines = if (size <= 25) 2 else 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (facts.isNotEmpty() || score != null) Row(horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+            Text(
+                facts.joinToString("   "), style = TvType.PanelFacts, color = Color.White.copy(alpha = .76f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
+            )
+            if (score != null) Text(
+                score, style = TvType.PanelFacts, color = Color.White.copy(alpha = .83f),
+                maxLines = 1, modifier = Modifier.alignByBaseline(),
+            )
+        }
+        if (synopsis != null) Text(
+            synopsis, modifier = Modifier.width(315.dp),
+            style = TvType.Overview.copy(lineHeight = 24.sp), color = Color.White.copy(alpha = .82f),
+            maxLines = 3, overflow = TextOverflow.Ellipsis,
         )
     }
-    val synopsis = item.overview?.trim()?.takeIf { it.isNotBlank() } ?: item.episodeLabel
-    if (synopsis != null) Text(
-        synopsis, modifier = Modifier.padding(top = 10.dp).width(315.dp),
-        style = TvType.Overview, color = Color.White.copy(alpha = .82f),
-        maxLines = 3, overflow = TextOverflow.Ellipsis,
-    )
 }
 
 @Composable
