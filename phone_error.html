@@ -1,0 +1,37 @@
+            <!DOCTYPE html>
+            <html lang="zh-CN"><head><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+            <title>FireTV Home · 登录 Emby</title>
+            <style>
+              :root{color-scheme:dark}
+              body{margin:0;font:16px/1.5 -apple-system,system-ui,"PingFang SC","Noto Sans CJK SC",sans-serif;
+                   background:#0b0d12;color:#e8eaef;display:flex;justify-content:center}
+              main{width:100%;max-width:440px;padding:32px 22px}
+              h1{font-size:24px;margin:0 0 6px}
+              .sub,.hint{color:#9aa0aa;font-size:14px}
+              .hint{margin-top:22px}
+              label{display:block;margin:16px 0 6px;font-size:14px;color:#c4c8d0}
+              input{box-sizing:border-box;width:100%;padding:13px 14px;border-radius:10px;border:1px solid #2a2f3a;
+                    background:#151922;color:#fff;font-size:16px}
+              input:focus{outline:none;border-color:#7cc4ff}
+              button{margin-top:24px;width:100%;padding:14px;border:0;border-radius:10px;background:#7cc4ff;
+                     color:#08111c;font-size:17px;font-weight:600}
+              .err{margin-top:14px;padding:12px 14px;border-radius:10px;background:#3a1418;color:#ffb4b4}
+              .ok{font-size:20px;color:#8ee6a8}
+              .big{font-size:22px;padding:16px}
+            </style></head>
+            <body><main><h1>登录 Emby</h1><p class="sub">填好后点"登录"，电视会自动刷新。</p>
+<div class="err">用户名或密码不对</div>
+<form method="post" action="/submit" accept-charset="utf-8">
+  <input type="hidden" name="t" value="cfre7457ebc7">
+  <label>服务器地址</label>
+  <input name="server" value="https://emby.example.com" placeholder="https://emby.example.com" inputmode="url"
+         autocapitalize="off" autocorrect="off" spellcheck="false" required>
+  <label>用户名</label>
+  <input name="user" value="xiaowang" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+  <label>密码</label>
+  <input name="pw" type="password">
+  <button type="submit">登录</button>
+</form>
+<p class="hint">可以直接粘贴网页版的地址，比如 https://emby.example.com/web/index.html。<br>
+这个页面只在电视的"扫码登录"界面打开时可用，密码只发给你的电视。</p></main></body></html>
