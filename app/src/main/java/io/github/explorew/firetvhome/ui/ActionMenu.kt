@@ -8,6 +8,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -162,18 +163,21 @@ fun ActionMenu(
                 .padding(start = 40.dp, end = 40.dp, top = 56.dp, bottom = 28.dp),
         ) {
             if (artwork != null) {
-                // Takes what the title and the actions leave: a menu with five actions gets a
-                // smaller picture instead of running off the bottom of the screen.
-                Box(
-                    Modifier
-                        .weight(1f, fill = false)
-                        .widthIn(max = MenuArtWidth)
-                        .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
-                        .clip(ArtShape)
-                        .background(Palette.Surface),
-                    content = artwork,
-                )
-                Spacer(Modifier.height(20.dp))
+                // Measure after the title and actions. Skip the artwork and its gap together
+                // if a longer menu or a wrapped title would reduce it to a sliver.
+                BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+                    if (maxHeight >= 80.dp) {
+                        Box(
+                            Modifier
+                                .padding(bottom = 20.dp)
+                                .widthIn(max = MenuArtWidth)
+                                .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
+                                .clip(ArtShape)
+                                .background(Palette.Surface),
+                            content = artwork,
+                        )
+                    }
+                }
             }
             Text(
                 text = title,

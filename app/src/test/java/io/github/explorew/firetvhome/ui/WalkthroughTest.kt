@@ -337,6 +337,7 @@ class WalkthroughTest {
     @Test fun detailVersionFocus() = detailShot("81_detail_focus", resume[1], "detail:VERSION")
 
     @Test fun detailKodiShortcut() = home("83_detail_kodi", library, focus = "menu:kodi", menu = "item:m1")
+    @Test fun detailCrowdedMenu() = home("84_detail_pushed_menu", queued, focus = "menu:kodi", menu = "item:q-r4")
     @Test fun detailNewMovie() = detailShot("82_detail_start", resume[1], ms = 0)
 
     @Test
