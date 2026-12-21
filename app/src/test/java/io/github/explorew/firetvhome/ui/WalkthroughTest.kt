@@ -39,6 +39,7 @@ import io.github.explorew.firetvhome.art.tmdbImageUrl
 import io.github.explorew.firetvhome.data.AppEntry
 import io.github.explorew.firetvhome.emby.EmbyClientApp
 import io.github.explorew.firetvhome.emby.EmbyItem
+import io.github.explorew.firetvhome.emby.VideoPlayer
 import io.github.explorew.firetvhome.emby.UserData
 import io.github.explorew.firetvhome.emby.Playable
 import io.github.explorew.firetvhome.emby.Version
@@ -292,7 +293,7 @@ class WalkthroughTest {
 
     private fun detailShot(
         name: String, item: EmbyItem, focus: String = "detail:play",
-        panel: Panel? = null, ms: Int = 2_362_000, showArt: Boolean = true,
+        panel: Panel? = null, ms: Int = 2_362_000, showArt: Boolean = true, player: VideoPlayer = VideoPlayer.VIMU,
     ) = snap(name, focus) {
         val state = androidx.compose.runtime.remember {
             fun source(key: String, w: Int, h: Int, format: String, size: Long, rate: Int) =
@@ -310,6 +311,7 @@ class WalkthroughTest {
                 source("c", 1920, 804, "None", 11_130_000_000, 10_210_000),
             )
             DetailState(item).apply {
+                selectPlayer(player)
                 loaded(Playable("", "", item.id, versions, ms))
                 if (panel != null) open(panel)
                 if (panel == Panel.EPISODES) {
@@ -324,6 +326,9 @@ class WalkthroughTest {
         DetailScreen(state, FakeActions, showArt, {}) {}
     }
 
+    @Test fun fallbackMovie() = detailShot("85_fallback_movie", resume[1], player = VideoPlayer.KODI)
+    @Test fun fallbackSeries() = detailShot("86_fallback_series", resume[0], player = VideoPlayer.KODI)
+    @Test fun fallbackMenu() = home("87_fallback_menu", queued, focus = "menu:details", menu = "item:q-r4")
     @Test fun detailMovie() = detailShot("73_detail_movie", resume[1])
     @Test fun detailSeries() = detailShot("74_detail_series", resume[0], ms = 1_210_000)
     @Test fun detailVersions() = detailShot("75_versions", resume[1], "detail:row0", Panel.VERSION)

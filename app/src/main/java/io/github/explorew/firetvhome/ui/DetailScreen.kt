@@ -96,13 +96,14 @@ internal fun DetailScreen(
                         busy -> "准备播放…"
                         retry -> "重新读取"
                         !ready -> "读取中…"
+                        state.player == VideoPlayer.KODI -> "Kodi 从头播放"
                         resume > 0 -> "继续播放"
                         else -> "播放"
                     }
                     // One fixed baseline for the title and time. No standalone triangle,
                     // no scaling that shifts the top and bottom edges of adjacent buttons.
                     val width = when {
-                        secondary -> 180.dp
+                        secondary || state.player == VideoPlayer.KODI -> 180.dp
                         ready && !busy -> 100.dp
                         else -> 140.dp
                     }

@@ -20,6 +20,7 @@ import app.cash.paparazzi.Paparazzi
 import io.github.explorew.firetvhome.HomeState
 import io.github.explorew.firetvhome.MediaRow
 import io.github.explorew.firetvhome.RowKind
+import io.github.explorew.firetvhome.core.BrowsePosition
 import io.github.explorew.firetvhome.emby.*
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -35,6 +36,9 @@ class DetailNavigationTest {
 
     @Test fun returningAfterEpisodeChangeRestoresTheOriginalContinueCard() {
         val nav = DetailNavigation()
+        val unavailable = object : HomeActions by WalkthroughTest.FakeActions {
+            override fun openItem(item: EmbyItem, position: BrowsePosition?) = false
+        }
         val queue = MediaRow(RowKind.QUEUE, "待看", listOf(EmbyItem("q", "极昼", "Movie")))
         val episodes = (1..3).map { EmbyItem("e$it", "剧集 $it", "Episode", seriesId = "s$it") }
         val row = MediaRow(RowKind.RESUME, "接着看", episodes)
@@ -49,7 +53,7 @@ class DetailNavigationTest {
                 CompositionLocalProvider(LocalDetails provides nav, LocalPreviewImages provides emptyMap()) {
                     Box {
                         HomeScreen(HomeState(loggedIn = true, rows = rows.value, appsLoaded = true),
-                            WalkthroughTest.FakeActions, {}, {}, {}, {})
+                            unavailable, {}, {}, {}, {})
                         if (nav.visible) {
                             Box(Modifier.size(40.dp).focusRequester(overlay).focusable())
                             LaunchedEffect(Unit) { overlay.requestFocus() }
@@ -86,6 +90,37 @@ class DetailNavigationTest {
         assertEquals(listOf("e2", "e2"), selected)
     }
 
+    @Test fun shortPressHandsTheFocusedTitleToEmbyWithoutOpeningLocalDetails() {
+        val nav = DetailNavigation()
+        val movie = EmbyItem("movie", "极昼", "Movie")
+        val row = MediaRow(RowKind.QUEUE, "待看", listOf(movie))
+        val opened = mutableListOf<BrowsePosition?>()
+        val client = object : HomeActions by WalkthroughTest.FakeActions {
+            override fun openItem(item: EmbyItem, position: BrowsePosition?): Boolean {
+                opened.add(position)
+                return true
+            }
+        }
+        val view = ComposeView(paparazzi.context)
+        view.setContent {
+            val owner = LocalView.current
+            FireTvHomeTheme {
+                CompositionLocalProvider(LocalDetails provides nav, LocalPreviewImages provides emptyMap()) {
+                    HomeScreen(HomeState(loggedIn = true, rows = listOf(row), appsLoaded = true),
+                        client, {}, {}, {}, {})
+                }
+            }
+            LaunchedEffect(Unit) {
+                repeat(5) { withFrameNanos { } }
+                owner.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER))
+                owner.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER))
+            }
+        }
+        paparazzi.gif(view, end = 700, fps = 20)
+        assertEquals(listOf(BrowsePosition(movie.id, 0, 0, "queue")), opened)
+        assertEquals(null, nav.current)
+    }
+
     @Test fun detailNavigation() {
         val movie = EmbyItem("sample", "极昼", "Movie")
         fun file(id: String) = Version(Json.parseToJsonElement("""{"Id":"$id","Container":"mkv"}""").jsonObject)
@@ -94,6 +129,7 @@ class DetailNavigationTest {
         view.setContent {
             val state = androidx.compose.runtime.remember {
                 DetailState(movie).apply {
+                    selectPlayer(VideoPlayer.VIMU)
                     loaded(Playable("", "", movie.id, listOf(file("one"), file("two")), 71000))
                 }
             }

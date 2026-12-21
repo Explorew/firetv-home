@@ -161,9 +161,9 @@ internal fun DiscoveryScreen(
     val current = remember(board) { mutableStateOf(entries.getOrNull(first)) }
     val settled = remember { mutableStateOf(current.value) }
     val details = LocalDetails.current
-    val openItem: (EmbyItem) -> Unit = remember(actions, remembered, top) {
+    val openItem: (EmbyItem) -> Unit = remember(actions, remembered, top, details) {
         { item ->
-            if (!actions.openItem(item, BrowsePosition(item.id, remembered.intValue, top.intValue))) {
+            if (!details.openPreferred(item, BrowsePosition(item.id, remembered.intValue, top.intValue), actions)) {
                 Toast.makeText(context, "没找到 Emby 客户端，请在设置里选择一个", Toast.LENGTH_LONG).show()
             }
         }
@@ -242,10 +242,7 @@ internal fun DiscoveryScreen(
                                 current.value = entries[index]
                             }
                         },
-                        onOpen = { item ->
-                            val position = BrowsePosition(item.id, remembered.intValue, top.intValue)
-                            if (!details.show(item, position)) openItem(item)
-                        },
+                        onOpen = openItem,
                         onMenu = { menu = it },
                     )
                 } else {

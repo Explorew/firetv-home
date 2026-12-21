@@ -1,5 +1,6 @@
 package io.github.explorew.firetvhome.ui
 
+import io.github.explorew.firetvhome.core.BrowsePosition
 import io.github.explorew.firetvhome.emby.*
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -33,6 +34,7 @@ class DetailStateTest {
     private val first = source("large")
     private val second = source("small", 4, "繁體")
     private fun loaded() = DetailState(film).apply {
+        selectPlayer(VideoPlayer.VIMU)
         loaded(Playable("owner", "server", film.id, listOf(first, second), 60000))
     }
 
@@ -177,6 +179,54 @@ class DetailStateTest {
         val interrupted = e.copy(userData = UserData(playbackPositionTicks = 1234567))
         assertEquals(interrupted, listOf(seen, e, interrupted).initialEpisode())
         assertEquals(e, listOf(seen, e).initialEpisode())
+    }
+
+    @Test fun failedHandoffKeepsTheTitleAndPositionAndWaitsForConfirmation() {
+        val calls = mutableListOf<String>()
+        val unavailable = object : HomeActions by WalkthroughTest.FakeActions {
+            override fun openItem(item: EmbyItem, position: BrowsePosition?): Boolean {
+                calls.add(item.id)
+                return false
+            }
+        }
+        for (type in listOf("Movie", "Series", "Episode")) {
+            val nav = DetailNavigation()
+            val item = film.copy(type = type, id = type)
+            val origin = BrowsePosition(item.id, 21, 19)
+            assertTrue(nav.openPreferred(item, origin, unavailable))
+            val state = checkNotNull(nav.current)
+            assertSame(item, state.item)
+            assertEquals(origin, state.position)
+            assertEquals(VideoPlayer.KODI, state.player)
+            assertNull(state.pending)
+        }
+        assertEquals(listOf("Movie", "Series", "Episode"), calls)
+    }
+
+    @Test fun successfulHandoffsAndQueueLinksNeverCreateAPlayerRequest() {
+        val nav = DetailNavigation()
+        for (type in listOf("Movie", "Episode", "Series", "QueuedLink", "Queued")) {
+            assertTrue(nav.openPreferred(film.copy(type = type), null, WalkthroughTest.FakeActions))
+            assertNull(nav.current)
+        }
+    }
+
+    @Test fun localDetailsRequireExplicitPlaybackAndViMuIsOptIn() {
+        val state = DetailState(film)
+        state.loaded(Playable("owner", "server", film.id, listOf(first, second), 60000))
+        state.selectVersion(second)
+        assertNull(state.pending)
+        state.start()
+        val request = checkNotNull(state.pending)
+        assertEquals(VideoPlayer.KODI, request.player)
+        assertEquals(0, request.startMs)
+        assertNull(request.subtitleIndex)
+        state.back { fail() }
+        state.selectPlayer(VideoPlayer.VIMU)
+        assertNull(state.pending)
+        state.start()
+        assertEquals(VideoPlayer.VIMU, state.pending?.player)
+        assertEquals(60000, state.pending?.startMs)
     }
 
     @Test fun externalLinksAndPlaceholderCardsKeepTheirOriginalBehavior() {

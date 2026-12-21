@@ -13,6 +13,7 @@ data class EmbyClientApp(val packageName: String, val label: String)
 /** Opens an item's detail page in the user's Emby app (official or modified builds). */
 object EmbyLauncher {
     private const val PROBE_ITEM = "0"
+    private const val OFFICIAL_TV = "tv.emby.embyatv"
 
     /** Every installed app that answers Emby's Android TV or Android deep links. */
     fun detectClients(context: Context): List<EmbyClientApp> {
@@ -32,11 +33,14 @@ object EmbyLauncher {
                 found[pkg] = EmbyClientApp(pkg, runCatching { info.loadLabel(pm).toString() }.getOrDefault(pkg))
             }
         }
-        return found.values.toList()
+        return found.values.sortedBy { it.packageName != OFFICIAL_TV }
     }
 
     fun open(context: Context, item: EmbyItem, prefs: Prefs): Boolean {
+        // Respect an explicit client. Auto should go to the official TV app even if
+        // several packages claim the same link.
         val preferred = prefs.embyClientPackage?.takeIf { AppsRepository.isInstalled(context, it) }
+            ?: OFFICIAL_TV.takeIf { AppsRepository.isInstalled(context, it) }
         val serverId = prefs.embyServerId
         val links = buildList {
             add(Uri.parse("embyatv://tv.emby.embyatv/play/${item.id}"))
@@ -46,14 +50,14 @@ object EmbyLauncher {
         for (uri in links) {
             val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (preferred != null) intent.setPackage(preferred)
-            if (intent.resolveActivity(pm) == null) continue
+            if (runCatching { intent.resolveActivity(pm) }.getOrNull() == null) continue
             if (AppsRepository.startSafely(context, intent)) {
-                Diagnostics.log("打开 Emby 条目 ${item.id}（$uri）")
+                Diagnostics.log("已请求打开 Emby 详情")
                 return true
             }
         }
-        // No deep-link handler: at least open the client itself.
-        val fallback = preferred ?: detectClients(context).firstOrNull()?.packageName
-        return fallback != null && AppsRepository.launch(context, fallback)
+        // Opening the client's front page would lose the selected title. Let the caller
+        // display local details instead. A successful start does not imply playback.
+        return false
     }
 }

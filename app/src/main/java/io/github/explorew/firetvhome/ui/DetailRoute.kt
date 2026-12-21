@@ -21,6 +21,11 @@ import kotlinx.coroutines.CancellationException
 internal class DetailNavigation {
     var current by mutableStateOf<DetailState?>(null)
     val visible get() = current != null
+    // Only a failed handoff should open local details. Never launch another player
+    // on a timer: the official client may already be loading or playing the title.
+    fun openPreferred(item: EmbyItem, position: BrowsePosition?, actions: HomeActions): Boolean =
+        actions.openItem(item, position) || show(item, position)
+
     fun show(item: EmbyItem, position: BrowsePosition?): Boolean {
         if (item.type !in setOf("Movie", "Episode", "Series") || item.id.isBlank()) return false
         current = DetailState(item, position)
@@ -66,7 +71,7 @@ internal class DetailState(val original: EmbyItem, val position: BrowsePosition?
         private set
     var version by mutableStateOf<Version?>(null)
         private set
-    var player by mutableStateOf(VideoPlayer.VIMU)
+    var player by mutableStateOf(VideoPlayer.KODI)
     private val subtitles = mutableStateMapOf<String, Int?>()
     private val bookmarks = mutableStateMapOf<String, Int>()
     var pending by mutableStateOf<PlayRequest?>(null)

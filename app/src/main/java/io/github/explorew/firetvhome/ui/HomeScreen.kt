@@ -88,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
@@ -97,7 +98,6 @@ import io.github.explorew.firetvhome.MediaRow
 import io.github.explorew.firetvhome.RowKind
 import io.github.explorew.firetvhome.data.AppEntry
 import io.github.explorew.firetvhome.emby.EmbyItem
-import io.github.explorew.firetvhome.emby.VideoPlayer
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -199,6 +199,10 @@ fun HomeScreen(
     // Keep the origin separate from the live focus. A recycled row can lose its requester
     // while the detail has focus, and switching episodes must not change the origin.
     var detailOrigin by remember(details) { mutableStateOf<BrowsePosition?>(null) }
+    // A successful external handoff has no local overlay. Restore on the next
+    // resume, including when the long-press menu closed before Emby took focus.
+    var awaitingEmby by remember(details) { mutableStateOf(false) }
+    if (live) LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { awaitingEmby = false }
     val anchor = detailOrigin ?: restore
     val restoredRow = remember(rows, anchor) { rows.indexOfFirst { it.key == anchor?.row } }
     val restoredCard = remember(rows, anchor) {
@@ -233,12 +237,12 @@ fun HomeScreen(
 
     // The menu took focus away: give it back to the card it was opened from, or to the first
     // card when that one is gone (for example after "不感兴趣").
-    LaunchedEffect(menu == null, details.visible, details) {
+    LaunchedEffect(menu == null, details.visible, details, awaitingEmby) {
         if (details.visible) {
             detailOrigin = details.current?.position
             return@LaunchedEffect
         }
-        if (menu != null) return@LaunchedEffect
+        if (menu != null || awaitingEmby) return@LaunchedEffect
         if (detailOrigin != null) {
             // Let the overlay release focus before restoring the original row and card.
             withFrameNanos { }
@@ -294,11 +298,14 @@ fun HomeScreen(
         state.updateMessage?.let { spot.focused = Spotlight.Message("安装更新", it) }
     }
 
-    val openItem: (EmbyItem) -> Unit = remember(actions) {
+    val openItem: (EmbyItem) -> Unit = remember(actions, details) {
         { item ->
             val position = focusedPosition.value?.invoke()?.takeIf { it.itemId == item.id }
-            if (!actions.openItem(item, position)) {
-                Toast.makeText(context, "没找到 Emby 客户端，请在“设置”里选择一个", Toast.LENGTH_LONG).show()
+            if (!details.openPreferred(item, position, actions)) {
+                Toast.makeText(context, "无法打开此条目，请检查 Emby 客户端", Toast.LENGTH_LONG).show()
+            } else if (!details.visible && !item.isPlaceholder && position != null) {
+                detailOrigin = position
+                awaitingEmby = true
             }
         }
     }
@@ -456,10 +463,7 @@ fun HomeScreen(
                                     focusedPosition.value = capture
                                     spot.focused = Spotlight.Media(item)
                                 },
-                                onClick = { item ->
-                                    val position = focusedPosition.value?.invoke()?.takeIf { it.itemId == item.id }
-                                    if (!details.show(item, position)) openItem(item)
-                                },
+                                onClick = openItem,
                                 onMenu = { menu = MenuTarget.Media(it, row.allowDismiss, row.queued) },
                             )
                         }
@@ -1064,21 +1068,29 @@ internal fun ItemMenu(
                     else -> null
                 },
                 actions = buildList {
-                    add(MenuAction("open", "在 Emby 中打开", Icons.Outlined.PlayArrow, leavesApp = true) { onOpen(item) })
-                    if (item.type == "Series") {
-                        add(MenuAction("kodi", "用 Kodi 播放", Icons.Outlined.PlayArrow, "先选集，再从头播放",
-                            leavesApp = true) {
-                            if (details.show(item, capture())) details.current?.selectPlayer(VideoPlayer.KODI)
+                    val series = item.type == "Series"
+                    val playable = (item.type == "Movie" || item.isEpisode) && !item.missing && !item.virtual && !item.placeholder
+                    if (series || playable) {
+                        add(MenuAction("details", "启动器详情", Icons.Outlined.Info,
+                            if (series) "选集后可用 Kodi 播放" else null, leavesApp = true) {
+                            details.show(item, capture())
                         })
                     }
-                    if ((item.type == "Movie" || item.isEpisode) && !item.missing && !item.virtual && !item.placeholder) {
+                    if (playable) {
                         add(MenuAction("kodi", "用 Kodi 播放", Icons.Outlined.PlayArrow, "从头播放，多版本可选",
                             stayOpen = true) { kodi = true })
+                    }
+                    add(MenuAction("open", "在 Emby 中打开", Icons.Outlined.PlayArrow, leavesApp = true) { onOpen(item) })
+                    if (playable) {
                         add(MenuAction("player", "选择版本播放", Icons.AutoMirrored.Outlined.ListIcon,
                             stayOpen = true) { choosing = true })
                     }
                     if (item.isEpisode && item.seriesId != null) {
-                        add(MenuAction("series", "打开整部剧", Icons.AutoMirrored.Outlined.ListIcon, leavesApp = true) { actions.openSeries(item) })
+                        add(MenuAction("series", "打开整部剧", Icons.AutoMirrored.Outlined.ListIcon, leavesApp = true) {
+                            if (!actions.openSeries(item)) {
+                                details.show(EmbyItem(item.seriesId, item.displayTitle, "Series"), capture())
+                            }
+                        })
                     }
                     if (item.isFavorite) {
                         add(MenuAction("fav", "取消收藏", Icons.Filled.Favorite) { actions.setFavorite(item, false) })
