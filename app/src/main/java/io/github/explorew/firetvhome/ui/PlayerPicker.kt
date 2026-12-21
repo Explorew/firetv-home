@@ -17,6 +17,7 @@ import java.util.Locale
 @Composable
 internal fun PlayerPicker(
     item: EmbyItem, capture: () -> BrowsePosition?, onBack: () -> Unit, onDismiss: () -> Unit,
+    kodi: Boolean = false,
 ) {
     val activity = LocalContext.current as? MainActivity
     var data by remember { mutableStateOf<Playable?>(null) }
@@ -30,7 +31,9 @@ internal fun PlayerPicker(
     val position = start
     val back = {
         when {
+            error != null && kodi -> onBack()
             error != null && loaded != null -> error = null
+            start != null && kodi -> onBack()
             start != null -> start = null
             choice != null -> choice = null
             else -> onBack()
@@ -40,7 +43,12 @@ internal fun PlayerPicker(
         try {
             checkNotNull(activity)
             if (loaded == null) {
-                data = activity.versions(item.id)
+                val inspected = activity.versions(item.id)
+                data = inspected
+                if (kodi && inspected.versions.size == 1) {
+                    choice = inspected.versions.single()
+                    start = PlayRequest(VideoPlayer.KODI)
+                }
             } else if (selected != null && position != null) {
                 activity.play(loaded, selected, position, capture()?.takeIf { it.itemId == item.id })
                 onDismiss()
@@ -53,7 +61,7 @@ internal fun PlayerPicker(
                 e is CheckFailure && e.why == "no-versions" -> "没有可直放的 MKV 或 MP4"
                 e is CheckFailure && e.why in setOf("version-changed","source-changed") -> "片源已变，请重新选版本"
                 loaded == null -> "无法读取版本，请重试"
-                position?.chinese == true -> "直放失败，可关闭外挂字幕重试"
+                position?.subtitleIndex != null -> "直放失败，可关闭外挂字幕重试"
                 else -> "无法直放，可返回用 Emby 打开"
             }
             start = null
@@ -75,9 +83,9 @@ internal fun PlayerPicker(
             listOf(if (loaded == null) "正在读取版本…" else "正在核对原片…"),
             listOf(MenuAction("cancel", "取消", Icons.Outlined.Close, stayOpen = true) { back() }),
             onDismiss, onBack = back)
-        selected == null -> VersionMenu(title, loaded.versions, onBack) {
+        selected == null || kodi -> VersionMenu(title, loaded.versions, onBack, kodi) {
             choice = it
-            chinese = it.chinese != null
+            if (kodi) start = PlayRequest(VideoPlayer.KODI) else chinese = it.chinese != null
         }
         else -> PlayerMenu(title, selected, loaded.resumeMs, chinese, { chinese = !chinese },
             { choice = null }, onDismiss, back) { start = it }
@@ -95,16 +103,17 @@ internal fun PlayerMenu(
         actions = buildList {
             add(MenuAction("kodi", "Kodi · 从头播放", Icons.Outlined.PlayArrow, selected.detail,
                 stayOpen = true) { play(PlayRequest(VideoPlayer.KODI)) })
+            val index = if (chinese) selected.chineseIndex else null
             val resume = canResume(resumeMs, selected.duration)
             val s = resumeMs / 1000
             val stamp = String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
             for (player in listOf(VideoPlayer.VIMU, VideoPlayer.JUST)) {
                 if (resume) {
                     add(MenuAction("${player.name}-resume", "${player.label} · 继续播放", Icons.Outlined.PlayArrow,
-                        "Emby 进度  $stamp", stayOpen = true) { play(PlayRequest(player, resumeMs, chinese)) })
+                        "Emby 进度  $stamp", stayOpen = true) { play(PlayRequest(player, resumeMs, index)) })
                 }
                 add(MenuAction(player.name, "${player.label} · 从头播放", Icons.Outlined.PlayArrow,
-                    stayOpen = true) { play(PlayRequest(player, chinese = chinese)) })
+                    stayOpen = true) { play(PlayRequest(player, subtitleIndex = index)) })
             }
             if (selected.chinese != null) {
                 add(MenuAction("subtitle", if (chinese) "外挂中文字幕 · 开" else "外挂中文字幕 · 关",
@@ -118,10 +127,11 @@ internal fun PlayerMenu(
 }
 
 @Composable
-internal fun VersionMenu(title: String, versions: List<Version>, onBack: () -> Unit, select: (Version) -> Unit) {
+internal fun VersionMenu(title: String, versions: List<Version>, onBack: () -> Unit,
+    kodi: Boolean = false, select: (Version) -> Unit) {
     ActionMenu(
         title = title,
-        facts = listOf("选择版本", "不回写进度"),
+        facts = if (kodi) listOf("Kodi", "选版本后从头播放") else listOf("选择版本", "不回写进度"),
         actions = versions.mapIndexed { i, v ->
             MenuAction("version$i", v.label, Icons.Outlined.PlayArrow, v.detail, stayOpen = true) { select(v) }
         },

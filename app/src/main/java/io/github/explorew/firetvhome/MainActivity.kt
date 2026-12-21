@@ -40,11 +40,13 @@ class MainActivity : ComponentActivity() {
     private var formats = "idle"
     private var stream: PlayerStream? = null
     private var lastPlayer = "idle"
+    private var onViMuReturn: ((Int, Int) -> Unit)? = null
     private val external = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val ms = result.data?.getIntExtra("position", -1) ?: -1
         // ViMu uses 0 for an interruption, 1 for completion and 4 for failure.
-        // Keep only diagnostic numbers. Never persist the returned URL or update Emby.
+        // The active detail may resume this file in memory. Never persist a URL or update Emby.
         val summary = if (result.data?.action == "net.gtvbox.videoplayer.result") {
+            onViMuReturn?.invoke(result.resultCode, ms)
             val duration = result.data?.getIntExtra("duration", -1) ?: -1
             "vimu=${result.resultCode} ms=$ms duration=$duration"
         } else "returned=${result.resultCode == RESULT_OK} ms=$ms"
@@ -53,6 +55,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stopStream() {
+        onViMuReturn = null
         stream?.close()
         stream = null
     }
@@ -63,8 +66,9 @@ class MainActivity : ComponentActivity() {
 
     internal suspend fun play(
         item: Playable, choice: Version, request: PlayRequest, position: BrowsePosition?,
+        onReturn: ((Int, Int) -> Unit)? = null,
     ) {
-        val open = withContext(Dispatchers.IO) { vm.emby.playback.prepare(item, choice, request.chinese) }
+        val open = withContext(Dispatchers.IO) { vm.emby.playback.prepare(item, choice, request.subtitleIndex) }
         check(hasWindowFocus() && lifecycle.currentState == Lifecycle.State.RESUMED)
         stopStream()
         val live = open()
@@ -83,6 +87,7 @@ class MainActivity : ComponentActivity() {
                         .putExtra("startfrom", request.startMs)
                         .putExtra("forceresume", false)
                     live.sub?.let { view.putExtra("forcedsrt", it) }
+                    onViMuReturn = onReturn
                     external.launch(view)
                 }
                 VideoPlayer.JUST -> {
@@ -94,7 +99,7 @@ class MainActivity : ComponentActivity() {
                         val uris = arrayOf(android.net.Uri.parse(it))
                         view.putExtra("subs", uris)
                         view.putExtra("subs.enable", uris)
-                        view.putExtra("subs.name", arrayOf("中文 · SRT"))
+                        view.putExtra("subs.name", arrayOf("外挂字幕 · SRT"))
                     }
                     external.launch(view)
                 }

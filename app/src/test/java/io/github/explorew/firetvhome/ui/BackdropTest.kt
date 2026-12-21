@@ -14,6 +14,18 @@ import org.junit.Test
 class BackdropTest {
     @get:Rule val paparazzi = Paparazzi()
 
+    @Test fun detailArtKeepsTheLowerThirdAndShadesTheWords() {
+        val src = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
+        src.eraseColor(Color.WHITE)
+        val detail = bakeDetailArt(src, FULL_HD, false)
+        assertEquals(1920, detail.width)
+        assertEquals(1080, detail.height)
+        assertTrue(Color.red(detail.getPixel(1510, 760)) > 80)
+        assertTrue(Color.red(detail.getPixel(130, 760)) < 45)
+        assertTrue(Color.red(detail.getPixel(1510, 1050)) < 40)
+        assertEquals(1280, bakeDetailArt(src, HD, false).width)
+    }
+
     @Test fun surfaceAndMemoryLimitTheRequest() {
         assertEquals(HD, backdropSize(IntSize(1280, 720), lowRam = false))
         assertEquals(HD, backdropSize(IntSize(1920, 1080), lowRam = true))

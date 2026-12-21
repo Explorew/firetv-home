@@ -14,18 +14,18 @@ class PlaybackTest {
     @Test fun kodiStartsFromZeroAndDoesNotRequestTheOtherPlayersSubtitles() {
         val kodi = PlayRequest(VideoPlayer.KODI)
         assertEquals(0, kodi.startMs)
-        assertFalse(kodi.chinese)
+        assertNull(kodi.subtitleIndex)
         assertThrows(IllegalArgumentException::class.java) { PlayRequest(VideoPlayer.KODI, 1000) }
-        assertThrows(IllegalArgumentException::class.java) { PlayRequest(VideoPlayer.KODI, chinese = true) }
+        assertThrows(IllegalArgumentException::class.java) { PlayRequest(VideoPlayer.KODI, subtitleIndex = 7) }
         assertThrows(IllegalArgumentException::class.java) { PlayRequest(VideoPlayer.JUST, -1) }
-        assertTrue(PlayRequest(VideoPlayer.JUST, 1000, true).chinese)
+        assertEquals(7, PlayRequest(VideoPlayer.JUST, 1000, 7).subtitleIndex)
     }
 
     @Test fun vimuAcceptsSubtitlesAndExplicitTimestamps() {
-        val request = PlayRequest(VideoPlayer.VIMU, 83000, true)
+        val request = PlayRequest(VideoPlayer.VIMU, 83000, 0)
         assertEquals("net.gtvbox.videoplayer", request.player.packageName)
         assertEquals(83000, request.startMs)
-        assertTrue(request.chinese)
+        assertEquals(0, request.subtitleIndex)
         assertEquals(0, PlayRequest(VideoPlayer.VIMU).startMs)
         assertThrows(IllegalArgumentException::class.java) { PlayRequest(VideoPlayer.VIMU, -1) }
     }
@@ -91,9 +91,9 @@ class PlaybackTest {
                 .request(Request.Builder().url("https://example.invalid/").build())
                 .code(200).body("""{"MediaSources":[{"Id":"other"}]}""".toResponseBody()).build()
         }
-        assertThrows(CheckFailure::class.java) { playback.prepare(item, selection, false) }
+        assertThrows(CheckFailure::class.java) { playback.prepare(item, selection, null) }
         host = "second"
-        assertThrows(CheckFailure::class.java) { playback.prepare(item, selection, false) }
+        assertThrows(CheckFailure::class.java) { playback.prepare(item, selection, null) }
         assertEquals(1, calls)
     }
     @Test fun checksActualFileSizeAndRequestedOffset() {
@@ -102,6 +102,38 @@ class PlaybackTest {
         assertThrows(CheckFailure::class.java) { validateRange(200, null, 5000, 0) }
         assertThrows(CheckFailure::class.java) { validateRange(206, "bytes 0-99/5000", 5000, 100) }
     }
+    @Test fun selectedSrtFollowsTheSpecificVersionAndIndex() {
+        val source = """{"Id":"cut","Container":"mkv","SupportsDirectStream":true,"Size":4096,"MediaStreams":[
+            {"Type":"Subtitle","Index":2,"IsExternal":true,"Language":"chi","Codec":"srt"},
+            {"Type":"Subtitle","Index":7,"IsExternal":true,"Language":"eng","Codec":"srt"}]}"""
+        val requests = mutableListOf<String>()
+        val playback = Playback({ "owner" }, { "host" }) { path, query, range ->
+            requests.add(path)
+            val builder = Response.Builder().protocol(Protocol.HTTP_1_1).message("OK")
+                .request(Request.Builder().url("https://example.invalid/").build()).code(200)
+            val body = when (path) {
+                "Users/owner/Items/movie" -> """{"Id":"movie","Type":"Movie","Overview":"一段简介",
+                    "MediaSources":[$source],"UserData":{"PlaybackPositionTicks":700000000}}""".toResponseBody()
+                "Items/movie/PlaybackInfo" -> """{"MediaSources":[$source]}""".toResponseBody()
+                "Videos/movie/stream.mkv" -> {
+                    assertEquals("cut", query["MediaSourceId"])
+                    assertEquals("bytes=0-1023", range)
+                    builder.code(206).header("Content-Range", "bytes 0-1023/4096")
+                    (byteArrayOf(26,69,-33,-93) + ByteArray(1020)).toResponseBody()
+                }
+                "Videos/movie/cut/Subtitles/7/Stream.srt" -> "1\n00:00:01,000 --> 00:00:03,000\nHello".toResponseBody()
+                else -> error("Unexpected request")
+            }
+            builder.body(body).build()
+        }
+        val movie = playback.inspect("movie")
+        assertEquals("一段简介", movie.metadata?.overview)
+        assertEquals(70000, movie.resumeMs)
+        playback.prepare(movie, movie.versions.single(), 7)
+        assertEquals(4, requests.size)
+        assertEquals("Videos/movie/cut/Subtitles/7/Stream.srt", requests.last())
+    }
+
     @Test fun transfersOnlyTheRequestedRangeAndSuppliedSubtitle() {
         val http = OkHttpClient()
         val live = PlayerStream("mkv", 6, "example".toByteArray()) { range ->

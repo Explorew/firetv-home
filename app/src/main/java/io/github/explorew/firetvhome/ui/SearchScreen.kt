@@ -160,10 +160,14 @@ fun SearchScreen(
         if (!home.openItem(item)) Toast.makeText(context, "没找到 Emby 客户端，请在“设置”里选择一个", Toast.LENGTH_LONG).show()
     }
 
+    val details = LocalDetails.current
+    val show: (EmbyItem) -> Unit = { item ->
+        if (details.show(item, null)) actions.resultOpened() else open(item)
+    }
     val focusMemory = remember { FocusMemory() }
     // The menu took focus away: give it back to the result it was opened from.
-    LaunchedEffect(menu == null) {
-        if (menu == null && focusMemory.last != null && !focusMemory.restore()) {
+    LaunchedEffect(menu == null, details.visible) {
+        if (!details.visible && menu == null && focusMemory.last != null && !focusMemory.restore()) {
             runCatching { firstKey.requestFocus() }
         }
     }
@@ -201,9 +205,9 @@ fun SearchScreen(
                     .padding(start = ResultsStart, top = ContentTop, end = PageEdge, bottom = 44.dp),
             ) {
                 when {
-                    state.person != null -> PersonResults(state, home, posterPx, open, onMenu = { menu = MenuTarget.Media(it, false) }, actions)
+                    state.person != null -> PersonResults(state, home, posterPx, show, onMenu = { menu = MenuTarget.Media(it, false) }, actions)
                     state.query.isBlank() -> EmptyState(state, actions)
-                    else -> Results(state, home, posterPx, open, onMenu = { menu = MenuTarget.Media(it, false) }, actions)
+                    else -> Results(state, home, posterPx, show, onMenu = { menu = MenuTarget.Media(it, false) }, actions)
                 }
             }
 

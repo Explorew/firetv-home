@@ -160,6 +160,7 @@ internal fun DiscoveryScreen(
     val emptyButton = remember { FocusRequester() }
     val current = remember(board) { mutableStateOf(entries.getOrNull(first)) }
     val settled = remember { mutableStateOf(current.value) }
+    val details = LocalDetails.current
     val openItem: (EmbyItem) -> Unit = remember(actions, remembered, top) {
         { item ->
             if (!actions.openItem(item, BrowsePosition(item.id, remembered.intValue, top.intValue))) {
@@ -199,15 +200,15 @@ internal fun DiscoveryScreen(
         LaunchedEffect(showBackdrops, TmdbArt.mode) {
             if (showBackdrops) snapshotFlow { settled.value?.item }.collect { it?.let(TmdbArt::focused) }
         }
-        LaunchedEffect(board, entries.isEmpty(), shelf.loading && entries.isEmpty(), menu) {
-            if (menu == null && !picker.targetState) focusGrid()
+        LaunchedEffect(board, entries.isEmpty(), shelf.loading && entries.isEmpty(), menu, details.visible) {
+            if (menu == null && !picker.targetState && !details.visible) focusGrid()
         }
         LaunchedEffect(entries) {
             val previous = current.value
             remembered.intValue = remembered.intValue.coerceAtMost(entries.lastIndex.coerceAtLeast(0))
             val replacement = entries.getOrNull(remembered.intValue)
             current.value = replacement
-            if (previous != null && previous.item.id != replacement?.item?.id && !picker.targetState && menu == null) {
+            if (previous != null && previous.item.id != replacement?.item?.id && !picker.targetState && menu == null && !details.visible) {
                 focusGrid()
             }
         }
@@ -218,7 +219,7 @@ internal fun DiscoveryScreen(
             BackdropLayer(
                 sources = { size -> settled.value?.item?.let { backdropSources(it, size, actions) }.orEmpty() },
                 modifier = Modifier.size(450.dp, 398.dp),
-                panel = true,
+                layout = BackdropLayout.PANEL,
             )
         }
         // Match the last line of ink to the unscaled posters, leaving room for type descenders.
@@ -241,7 +242,10 @@ internal fun DiscoveryScreen(
                                 current.value = entries[index]
                             }
                         },
-                        onOpen = openItem,
+                        onOpen = { item ->
+                            val position = BrowsePosition(item.id, remembered.intValue, top.intValue)
+                            if (!details.show(item, position)) openItem(item)
+                        },
                         onMenu = { menu = it },
                     )
                 } else {

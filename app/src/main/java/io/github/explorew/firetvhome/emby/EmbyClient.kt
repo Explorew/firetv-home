@@ -185,6 +185,22 @@ class EmbyClient(
         ))
     }
 
+    // The detail page loads the season index and only the requested season. No video
+    // sources, cast or subtitle bodies are requested while browsing the episode list.
+    internal suspend fun seasons(seriesId: String): List<EmbyItem> = items(
+        "/emby/Shows/${Uri.encode(seriesId)}/Seasons",
+        mapOf("UserId" to userId, "EnableImages" to "false", "IsUnaired" to "false"),
+    ).filter { it.type == "Season" && it.id.isNotBlank() && !it.virtual && !it.missing }
+        .sortedBy { it.episodeNumber ?: Int.MAX_VALUE }
+
+    internal suspend fun episodes(seriesId: String, season: EmbyItem): List<EmbyItem> = items(
+        "/emby/Shows/${Uri.encode(seriesId)}/Episodes",
+        listFields + mapOf(
+            "UserId" to userId, "SeasonId" to season.id, "IsUnaired" to "false",
+            "IsPlaceHolder" to "false", "MediaTypes" to "Video",
+        ),
+    ).filter { it.isAvailableEpisode(seriesId, season.episodeNumber) }.distinctBy { it.id }
+
     suspend fun seasonOpening(seriesId: String, season: Int): List<EmbyItem> = items(
         "/emby/Shows/${Uri.encode(seriesId)}/Episodes",
         listFields + mapOf(

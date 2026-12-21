@@ -27,15 +27,21 @@ internal class Version(data: JsonObject) {
     val direct = data.s("SupportsDirectStream") == "true" || data.s("SupportsDirectPlay") == "true"
     private val streams = data.listed("MediaStreams")
     private val video = streams.firstOrNull { it.s("Type") == "Video" } ?: JsonObject(emptyMap())
-    private val audio = streams.filter { it.s("Type") == "Audio" }
-    private val subs = streams.filter { it.s("Type") == "Subtitle" }
-    val textSubs = subs.filter {
-        it.s("IsExternal") == "true" && it.s("Codec").lowercase() in listOf("subrip", "srt") &&
-            (it.s("Index").toIntOrNull() ?: -1) >= 0
+    val audio = streams.filter { it.s("Type") == "Audio" }
+    val subs = streams.filter { it.s("Type") == "Subtitle" }
+    val textSubs = subs.filter { sub ->
+        val index = sub.s("Index").toIntOrNull()
+        index != null && index >= 0 && sub.s("IsExternal") == "true" &&
+            sub.s("Codec").lowercase() in listOf("subrip", "srt") &&
+            subs.count { it.s("Index").toIntOrNull() == index } == 1
     }
-    val chinese = textSubs.firstOrNull { it.s("Language").lowercase() in setOf("zh","zho","chi","chs","cht") }
-    val dimensions = if (video.n("Width") > 0 && video.n("Height") > 0)
-        "${video.n("Width")}×${video.n("Height")}" else "分辨率未知"
+    val chinese = textSubs.firstOrNull {
+        it.s("Language").lowercase().replace('_', '-').substringBefore('-') in setOf("zh", "zho", "chi", "chs", "cht")
+    }
+    val width = video.n("Width")
+    val height = video.n("Height")
+    val codec = video.trackCodec
+    val dimensions = if (width > 0 && height > 0) "${width}×$height" else "分辨率未知"
     val format = when {
         video.s("ExtendedVideoType") == "DolbyVision" || video.s("ExtendedVideoSubType").startsWith("Dovi") -> "Dolby Vision"
         video.s("ExtendedVideoType") == "Hdr10Plus" -> "HDR10+"
@@ -46,7 +52,7 @@ internal class Version(data: JsonObject) {
         video.s("VideoRange") == "SDR" || video.s("ColorTransfer") == "bt709" -> "SDR"
         else -> ""
     }
-    val label = listOf(dimensions, format, video.s("Codec").label().uppercase()).filter { it.isNotEmpty() }.joinToString(" · ")
+    val label = listOf(dimensions, format, codec).filter { it.isNotEmpty() }.joinToString(" · ")
     private fun decimal(n: Double) = String.format(Locale.ROOT, "%.2f", n)
     val detail = listOfNotNull(
         if (bytes > 0) "${decimal(bytes / 1e9)} GB" else null,
@@ -73,7 +79,10 @@ internal fun validateRange(status: Int, span: String?, expect: Long, start: Long
     return size
 }
 
-internal class Playable(val owner: String, val host: String, val id: String, val versions: List<Version>, val resumeMs: Int)
+internal class Playable(
+    val owner: String, val host: String, val id: String, val versions: List<Version>, val resumeMs: Int,
+    val metadata: EmbyItem? = null,
+)
 
 internal enum class VideoPlayer(val label: String, val packageName: String) {
     KODI("Kodi", "org.xbmc.kodi"),
@@ -81,10 +90,11 @@ internal enum class VideoPlayer(val label: String, val packageName: String) {
     JUST("Just Player", "com.brouken.player"),
 }
 
-internal class PlayRequest(val player: VideoPlayer, val startMs: Int = 0, val chinese: Boolean = false) {
+internal class PlayRequest(val player: VideoPlayer, val startMs: Int = 0, val subtitleIndex: Int? = null) {
     init {
         require(startMs >= 0)
-        require(player != VideoPlayer.KODI || (startMs == 0 && !chinese))
+        require(subtitleIndex == null || subtitleIndex >= 0)
+        require(player != VideoPlayer.KODI || (startMs == 0 && subtitleIndex == null))
     }
 }
 
@@ -107,7 +117,7 @@ internal class Playback(
     fun inspect(id: String): Playable {
         val host = server()
         val owner = user().safeId()
-        val data = read("Users/$owner/Items/${id.safeId()}", mapOf("Fields" to "MediaSources,MediaStreams",
+        val data = read("Users/$owner/Items/${id.safeId()}", mapOf("Fields" to "MediaSources,MediaStreams,Overview,Genres,ProviderIds",
             "EnableUserData" to "true"))
         if (data.s("Id") != id || data.s("Type") !in listOf("Movie", "Episode")) throw CheckFailure("invalid")
         val versions = data.listed("MediaSources").map(::Version)
@@ -116,7 +126,8 @@ internal class Playback(
             v.container in setOf("mkv", "mp4", "m4v") && v.key.isNotBlank() && versions.count { it.key == v.key } == 1
         }
         if (eligible.isEmpty()) throw CheckFailure("no-versions")
-        return Playable(owner, host, id, eligible, ms.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt())
+        val metadata = runCatching { EmbyClient.json.decodeFromJsonElement<EmbyItem>(data) }.getOrNull()
+        return Playable(owner, host, id, eligible, ms.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(), metadata)
     }
 
     /** Single, bounded developer request for the visible chart. No titles, URLs or identifiers. */
@@ -145,9 +156,8 @@ internal class Playback(
         return Entry(current, session)
     }
 
-    private fun subtitle(it: Playable, v: Version): ByteArray {
-        val track = v.chinese ?: throw CheckFailure("no-text")
-        val path = "Videos/${it.id}/${v.key.safeId()}/Subtitles/${track.n("Index")}/Stream.srt"
+    private fun subtitle(it: Playable, v: Version, index: Int): ByteArray {
+        val path = "Videos/${it.id}/${v.key.safeId()}/Subtitles/$index/Stream.srt"
         return fetch(path, emptyMap(), null).use { r ->
             if (!r.isSuccessful) throw CheckFailure("subtitle-http=${r.code}")
             val b = r.peekBody(2_097_152).bytes()
@@ -157,12 +167,13 @@ internal class Playback(
     }
 
     /** Run on IO. Opening the local socket is deferred until the user is still in the foreground. */
-    fun prepare(it: Playable, choice: Version, withChinese: Boolean): () -> PlayerStream {
+    fun prepare(it: Playable, choice: Version, subtitleIndex: Int?): () -> PlayerStream {
         fun sameAccount() = user() == it.owner && server() == it.host
         if (!sameAccount()) throw CheckFailure("account-changed")
         val key = choice.key.safeId()
-        matchVersion(key, it.versions)
+        val original = matchVersion(key, it.versions)
         val entry = refresh(it, choice)
+        if (subtitleIndex != null) validateSubtitle(original, entry.v, subtitleIndex)
         val path = "Videos/${it.id}/stream.${choice.container}"
         val params = mapOf("Static" to "true", "MediaSourceId" to key, "PlaySessionId" to entry.session)
         fun stream(span: String): Response {
@@ -181,7 +192,9 @@ internal class Playback(
             if (!ok) throw CheckFailure("unknown-container")
             count
         }
-        val sub = if (withChinese) subtitle(it, choice) else null
+        if (!sameAccount()) throw CheckFailure("account-changed")
+        val sub = subtitleIndex?.let { index -> subtitle(it, choice, index) }
+        if (!sameAccount()) throw CheckFailure("account-changed")
         return { PlayerStream(choice.container, length, sub, ::stream) }
     }
 }

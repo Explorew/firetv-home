@@ -40,6 +40,10 @@ import io.github.explorew.firetvhome.data.AppEntry
 import io.github.explorew.firetvhome.emby.EmbyClientApp
 import io.github.explorew.firetvhome.emby.EmbyItem
 import io.github.explorew.firetvhome.emby.UserData
+import io.github.explorew.firetvhome.emby.Playable
+import io.github.explorew.firetvhome.emby.Version
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import io.github.explorew.firetvhome.setup.PhoneSearchServer
 import io.github.explorew.firetvhome.setup.PhoneSetupServer
 import io.github.explorew.firetvhome.setup.PushSetupServer
@@ -285,6 +289,55 @@ class WalkthroughTest {
         """) as kotlinx.serialization.json.JsonObject)
         PlayerMenu("极昼", selected, 418000, true, {}, {}, {}, {}) {}
     }
+
+    private fun detailShot(
+        name: String, item: EmbyItem, focus: String = "detail:play",
+        panel: Panel? = null, ms: Int = 2_362_000, showArt: Boolean = true,
+    ) = snap(name, focus) {
+        val state = androidx.compose.runtime.remember {
+            fun source(key: String, w: Int, h: Int, format: String, size: Long, rate: Int) =
+                Version(Json.parseToJsonElement("""
+                    {"Id":"$key","Container":"mkv","Size":$size,"Bitrate":$rate,"MediaStreams":[
+                    {"Type":"Video","Width":$w,"Height":$h,"ExtendedVideoType":"$format","Codec":"hevc"},
+                    {"Type":"Audio","Language":"yue","Channels":6,"Codec":"dts"},
+                    {"Type":"Subtitle","Index":1,"IsExternal":true,"Language":"chi","Title":"简体","Codec":"srt"},
+                    {"Type":"Subtitle","Index":2,"IsExternal":true,"Language":"eng","Codec":"srt"},
+                    {"Type":"Subtitle","Index":3,"Language":"chi","Codec":"ass"}]}
+                """).jsonObject)
+            val versions = listOf(
+                source("a", 3840, 1608, "DolbyVision", 87_610_000_000, 80_360_000),
+                source("b", 3840, 1608, "Hdr10", 37_370_000_000, 34_280_000),
+                source("c", 1920, 804, "None", 11_130_000_000, 10_210_000),
+            )
+            DetailState(item).apply {
+                loaded(Playable("", "", item.id, versions, ms))
+                if (panel != null) open(panel)
+                if (panel == Panel.EPISODES) {
+                    season = EmbyItem("season", type = "Season", episodeNumber = 2)
+                    seasons = listOf(season!!)
+                    episodes = listOf(Companion.resume[2], nextUp[1], item, nextUp[0]).mapIndexed { i, e ->
+                        e.copy(episodeNumber = i + 3, seasonNumber = 2, seriesName = item.displayTitle)
+                    }
+                }
+            }
+        }
+        DetailScreen(state, FakeActions, showArt, {}) {}
+    }
+
+    @Test fun detailMovie() = detailShot("73_detail_movie", resume[1])
+    @Test fun detailSeries() = detailShot("74_detail_series", resume[0], ms = 1_210_000)
+    @Test fun detailVersions() = detailShot("75_versions", resume[1], "detail:row0", Panel.VERSION)
+    @Test fun detailEpisodes() = detailShot("76_episodes", resume[0], "detail:row3", Panel.EPISODES)
+    @Test fun detailSubtitles() = detailShot("77_subtitles", resume[1], "detail:row1", Panel.SUBTITLE)
+    @Test fun detailFresh() = detailShot("78_detail_fresh", resume[2], ms = 0)
+    @Test fun detailOptions() = detailShot("79_options", resume[0], "detail:row0", Panel.OPTIONS)
+    @Test fun detailLong() = detailShot("80_detail_long", resume[1].copy(
+        id = "test", name = "极昼之下的雪山与海洋：一场穿越极地的漫长旅行"),
+        ms = 6_052_806, showArt = false)
+    @Test fun detailVersionFocus() = detailShot("81_detail_focus", resume[1], "detail:VERSION")
+
+    @Test fun detailKodiShortcut() = home("83_detail_kodi", library, focus = "menu:kodi", menu = "item:m1")
+    @Test fun detailNewMovie() = detailShot("82_detail_start", resume[1], ms = 0)
 
     @Test
     fun home17AppMenu() = home("17_long_press_app", library, focus = "menu:open", scroll = 4, menu = "app:video")
@@ -619,7 +672,7 @@ class WalkthroughTest {
         }
     }
 
-    private object FakeActions : HomeActions {
+    internal object FakeActions : HomeActions {
         private fun art(kind: String, id: String) = "art://$kind/${id.removePrefix("fav-").removePrefix("q-")}".takeIf { it in images }
         override fun posterUrl(item: EmbyItem, heightPx: Int) = art("poster", item.id)
         override fun thumbUrl(item: EmbyItem, widthPx: Int) = art("thumb", item.id) ?: art("backdrop", item.id)

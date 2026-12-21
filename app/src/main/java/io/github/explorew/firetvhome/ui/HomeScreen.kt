@@ -96,6 +96,7 @@ import io.github.explorew.firetvhome.MediaRow
 import io.github.explorew.firetvhome.RowKind
 import io.github.explorew.firetvhome.data.AppEntry
 import io.github.explorew.firetvhome.emby.EmbyItem
+import io.github.explorew.firetvhome.emby.VideoPlayer
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -214,6 +215,7 @@ fun HomeScreen(
         }
     }
 
+    val details = LocalDetails.current
     val focusMemory = remember { FocusMemory() }
     val previewMenuKey = LocalPreviewMenu.current
     var menu by remember { mutableStateOf(previewMenu(previewMenuKey, state, rows)) }
@@ -223,8 +225,8 @@ fun HomeScreen(
 
     // The menu took focus away: give it back to the card it was opened from, or to the first
     // card when that one is gone (for example after "不感兴趣").
-    LaunchedEffect(menu == null) {
-        if (menu == null && focusMemory.last != null && !focusMemory.restore()) {
+    LaunchedEffect(menu == null, details.visible) {
+        if (!details.visible && menu == null && focusMemory.last != null && !focusMemory.restore()) {
             runCatching { firstFocus.requestFocus() }
         }
     }
@@ -285,9 +287,9 @@ fun HomeScreen(
         else -> "apps"
     }
     LaunchedEffect(firstRowKey, state.appsLoaded) {
-        if (!userMoved && menu == null) {
+        if (!userMoved && menu == null && !details.visible) {
             delay(60)
-            if (!userMoved) runCatching {
+            if (!userMoved && !details.visible) runCatching {
                 when {
                     restoreDiscovery && state.loggedIn -> discoveryFocus.requestFocus()
                     restoredCard >= 0 && runCatching { restoredFocus.requestFocus() }.isSuccess -> userMoved = true
@@ -432,7 +434,10 @@ fun HomeScreen(
                                     focusedPosition.value = capture
                                     spot.focused = Spotlight.Media(item)
                                 },
-                                onClick = openItem,
+                                onClick = { item ->
+                                    val position = focusedPosition.value?.invoke()?.takeIf { it.itemId == item.id }
+                                    if (!details.show(item, position)) openItem(item)
+                                },
                                 onMenu = { menu = MenuTarget.Media(it, row.allowDismiss, row.queued) },
                             )
                         }
@@ -568,7 +573,7 @@ private fun HeroContent(spotlight: Spotlight) {
 
 /** Keep long media titles on the shaded side, away from lettering in the artwork. */
 @Composable
-private fun HeroTitle(text: String, media: Boolean = false) {
+internal fun HeroTitle(text: String, media: Boolean = false) {
     val measurer = rememberTextMeasurer(cacheSize = 2)
     val density = LocalDensity.current
     val maxWidth = if (media) 380.dp else TitleMaxWidth
@@ -1013,9 +1018,12 @@ internal fun ItemMenu(
             PlaceholderMenu(target.item, onOpen = onOpen, onRemove = { actions.removeFromQueue(it) }, onDismiss = onDismiss)
         } else {
             val item = target.item
+            val details = LocalDetails.current
             var choosing by remember(item.id) { mutableStateOf(false) }
-            if (choosing) {
-                PlayerPicker(item, capture, onBack = { choosing = false }, onDismiss = onDismiss)
+            var kodi by remember(item.id) { mutableStateOf(false) }
+            if (choosing || kodi) {
+                PlayerPicker(item, capture, onBack = { choosing = false; kodi = false },
+                    onDismiss = onDismiss, kodi = kodi)
                 return
             }
             val still = wideArtUrl(item, artPx, actions) ?: actions.backdropUrl(item, artPx)
@@ -1035,7 +1043,15 @@ internal fun ItemMenu(
                 },
                 actions = buildList {
                     add(MenuAction("open", "在 Emby 中打开", Icons.Outlined.PlayArrow, leavesApp = true) { onOpen(item) })
+                    if (item.type == "Series") {
+                        add(MenuAction("kodi", "用 Kodi 播放", Icons.Outlined.PlayArrow, "先选集，再从头播放",
+                            leavesApp = true) {
+                            if (details.show(item, capture())) details.current?.selectPlayer(VideoPlayer.KODI)
+                        })
+                    }
                     if ((item.type == "Movie" || item.isEpisode) && !item.missing && !item.virtual && !item.placeholder) {
+                        add(MenuAction("kodi", "用 Kodi 播放", Icons.Outlined.PlayArrow, "从头播放，多版本可选",
+                            stayOpen = true) { kodi = true })
                         add(MenuAction("player", "选择版本播放", Icons.AutoMirrored.Outlined.ListIcon,
                             stayOpen = true) { choosing = true })
                     }

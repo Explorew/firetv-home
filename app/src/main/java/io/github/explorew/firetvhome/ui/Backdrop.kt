@@ -56,6 +56,8 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import coil.size.Size as CoilSize
 
+internal enum class BackdropLayout { HOME, PANEL, DETAIL }
+
 internal enum class BackdropSize(val width: Int, val height: Int) {
     HD(1280, 720), FULL_HD(1920, 1080),
 }
@@ -91,7 +93,7 @@ private class BackdropFrames(initial: ImageBitmap?) {
 internal fun BackdropLayer(
     sources: (BackdropSize) -> List<BackdropSource>,
     modifier: Modifier = Modifier,
-    panel: Boolean = false,
+    layout: BackdropLayout = BackdropLayout.HOME,
 ) {
     val context = LocalContext.current
     val previews = LocalPreviewImages.current
@@ -103,8 +105,7 @@ internal fun BackdropLayer(
         val preview = if (previews == null) null else Snapshot.withoutReadObservation {
             sources(BackdropSize.FULL_HD).firstNotNullOfOrNull { s ->
                 previews[s.url]?.let {
-                    if (panel) bakeDiscoveryArt(it.asAndroidBitmap(), s.size, s.colorField).asImageBitmap()
-                    else bakeBackdrop(it.asAndroidBitmap(), s.size, s.colorField).asImageBitmap()
+                    layout.bake(it.asAndroidBitmap(), s.size, s.colorField).asImageBitmap()
                 }
             }
         }
@@ -119,7 +120,7 @@ internal fun BackdropLayer(
                     .distinctUntilChanged()
                     .collectLatest { candidates ->
                         // A missing still must not leave the previous movie behind the new title.
-                        ready.send(candidates.firstNotNullOfOrNull { loadBackdrop(context, it, panel) })
+                        ready.send(candidates.firstNotNullOfOrNull { loadBackdrop(context, it, layout) })
                     }
             }
             for (next in ready) {
@@ -136,15 +137,15 @@ internal fun BackdropLayer(
         modifier
             .fillMaxSize()
             .onSizeChanged {
-                target = if (panel && !lowRam && it.height > 540) BackdropSize.FULL_HD else backdropSize(it, lowRam)
+                target = if (layout == BackdropLayout.PANEL && !lowRam && it.height > 540) BackdropSize.FULL_HD else backdropSize(it, lowRam)
             }
             .drawBehind {
                 val t = frames.fade.value
                 val front = frames.front
                 val back = frames.back
                 // Black margins cost no texture storage or upload.
-                val bottom = if (panel) size.height.roundToInt() else (size.height * VISIBLE_FRACTION).roundToInt()
-                val left = if (panel) 0 else (size.width * ART_INSET).roundToInt()
+                val bottom = if (layout != BackdropLayout.HOME) size.height.roundToInt() else (size.height * VISIBLE_FRACTION).roundToInt()
+                val left = if (layout != BackdropLayout.HOME) 0 else (size.width * ART_INSET).roundToInt()
                 if (front == null || (t < 1f && back == null)) {
                     drawRect(Color.Black)
                 } else {
@@ -170,13 +171,13 @@ private fun DrawScope.drawStill(image: ImageBitmap, left: Int, bottom: Int, alph
     )
 }
 
-private suspend fun loadBackdrop(context: Context, source: BackdropSource, panel: Boolean): ImageBitmap? {
+private suspend fun loadBackdrop(context: Context, source: BackdropSource, layout: BackdropLayout): ImageBitmap? {
     val builder = ImageRequest.Builder(context)
         .data(source.url)
         .allowRgb565(false)
         .scale(Scale.FILL)
         .precision(Precision.INEXACT)
-        .transformations(BackdropTransformation(source.size, source.colorField, panel))
+        .transformations(BackdropTransformation(source.size, source.colorField, layout))
     if (source.colorField) builder.size(40, FIELD_POSTER_HEIGHT_PX) else builder.size(source.size.width, source.size.height)
     val result = context.imageLoader.execute(builder.build()) as? SuccessResult ?: return null
     val bitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return null
@@ -185,13 +186,41 @@ private suspend fun loadBackdrop(context: Context, source: BackdropSource, panel
 
 /** Bakes the scrims in (see [bakeBackdrop]); Coil keeps the result in its memory cache. */
 private data class BackdropTransformation(
-    val target: BackdropSize, val colorField: Boolean, val panel: Boolean,
+    val target: BackdropSize, val colorField: Boolean, val layout: BackdropLayout,
 ) : Transformation {
-    override val cacheKey = if (panel) "discovery-1-${target.width}-$colorField" else "home-backdrop-2-${target.width}-$colorField"
-
+    override val cacheKey = "backdrop-3-$layout-${target.width}-$colorField"
     override suspend fun transform(input: Bitmap, size: CoilSize): Bitmap =
-        if (panel) bakeDiscoveryArt(input, target, colorField).toHardware()
-        else bakeBackdrop(input, target, colorField).toHardware()
+        layout.bake(input, target, colorField).toHardware()
+}
+
+private fun BackdropLayout.bake(src: Bitmap, target: BackdropSize, field: Boolean): Bitmap = when (this) {
+    BackdropLayout.HOME -> bakeBackdrop(src, target, field)
+    BackdropLayout.PANEL -> bakeDiscoveryArt(src, target, field)
+    BackdropLayout.DETAIL -> bakeDetailArt(src, target, field)
+}
+
+/** The full-height detail scene has no black shelves. Bake its masks once on Coil's worker. */
+internal fun bakeDetailArt(src: Bitmap, target: BackdropSize, field: Boolean): Bitmap {
+    val width = if (field) 640 else src.width.coerceIn(BackdropSize.HD.width, target.width)
+    val height = width * 9 / 16
+    val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(out)
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+    val still = if (field) softField(src) else src
+    canvas.drawColor(android.graphics.Color.BLACK)
+    canvas.drawBitmap(still, fillRect(still.width, still.height, width, height, false), Rect(0, 0, width, height), paint)
+    if (still !== src) still.recycle()
+    val w = width.toFloat()
+    val h = height.toFloat()
+    paint.shader = LinearGradient(0f, 0f, w, 0f,
+        intArrayOf(black(.93f), black(.77f), black(.56f), black(.08f), black(.02f)),
+        floatArrayOf(0f, .24f, .43f, .63f, 1f), Shader.TileMode.CLAMP)
+    canvas.drawRect(0f, 0f, w, h, paint)
+    paint.shader = LinearGradient(0f, 0f, 0f, h,
+        intArrayOf(black(.64f), black(.03f), black(0f), black(.55f), black(.97f)),
+        floatArrayOf(0f, .21f, .43f, .75f, 1f), Shader.TileMode.CLAMP)
+    canvas.drawRect(0f, 0f, w, h, paint)
+    return out
 }
 
 /** Crop once on Coil's worker. Retain the centre of the still, not the home screen's right edge. */

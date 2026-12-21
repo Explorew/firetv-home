@@ -36,70 +36,72 @@ fun AppRoot(vm: HomeViewModel, homeSignal: Int, position: BrowsePosition? = null
     var returnToDiscovery by remember(homeSignal) { mutableStateOf(false) }
     var restore by remember(homeSignal) { mutableStateOf(position.takeIf { homeSignal == 0 }) }
     val start = if (restore != null && restore?.row == null) Screen.DISCOVERY else Screen.HOME
-    AppPages(homeSignal, start) { current, go ->
-        val navigate: (Screen) -> Unit = { target ->
-            restore = null
-            go(target)
-        }
-        if (current == Screen.HOME) {
-            DisposableEffect(vm) {
-                vm.homeVisible(true)
-                onDispose { vm.homeVisible(false) }
+    DetailHost(vm, state, actions, homeSignal) {
+        AppPages(homeSignal, start) { current, go ->
+            val navigate: (Screen) -> Unit = { target ->
+                restore = null
+                go(target)
             }
-        }
-        when (current) {
-            Screen.HOME -> HomeScreen(
-                state = state,
-                actions = actions,
-                onOpenSettings = {
-                    returnToDiscovery = false
-                    navigate(Screen.SETTINGS)
-                },
-                onOpenSearch = {
-                    returnToDiscovery = false
-                    navigate(Screen.SEARCH)
-                },
-                onOpenDiscovery = { navigate(Screen.DISCOVERY) },
-                restoreDiscovery = returnToDiscovery,
-                restore = restore,
-                onPhoneLogin = { navigate(Screen.PHONE_LOGIN) },
-                onManualLogin = { navigate(Screen.MANUAL_LOGIN) },
-            )
-            Screen.DISCOVERY -> DiscoveryRoute(vm, state, actions, restore) {
-                returnToDiscovery = true
-                navigate(Screen.HOME)
+            if (current == Screen.HOME && !LocalDetails.current.visible) {
+                DisposableEffect(vm) {
+                    vm.homeVisible(true)
+                    onDispose { vm.homeVisible(false) }
+                }
             }
-            Screen.SEARCH -> SearchRoute(
-                vm = searchVm,
-                home = actions,
-                onBack = { navigate(Screen.HOME) },
-            )
-            Screen.SETTINGS -> SettingsRoute(
-                state = state,
-                vm = vm,
-                onBack = { navigate(Screen.HOME) },
-                onPhoneLogin = { navigate(Screen.PHONE_LOGIN) },
-                onManualLogin = { navigate(Screen.MANUAL_LOGIN) },
-                onOpenPush = { navigate(Screen.PUSH_SETUP) },
-                onOpenTmdb = { navigate(Screen.TMDB) },
-            )
-            Screen.PUSH_SETUP -> PushSetupRoute(
-                state = state,
-                vm = vm,
-                onBack = { navigate(Screen.SETTINGS) },
-            )
-            Screen.TMDB -> TmdbRoute(onBack = { navigate(Screen.SETTINGS) })
-            Screen.PHONE_LOGIN -> PhoneLoginScreen(
-                loginCount = state.loginCount,
-                onSubmit = vm::loginBlocking,
-                onDone = { navigate(Screen.HOME) },
-                onBack = { navigate(if (state.loggedIn) Screen.SETTINGS else Screen.HOME) },
-            )
-            Screen.MANUAL_LOGIN -> ManualLoginScreen(
-                onSubmit = { server, user, password -> vm.login(server, user, password) },
-                onDone = { navigate(Screen.HOME) },
-                onBack = { navigate(if (state.loggedIn) Screen.SETTINGS else Screen.HOME) },
-            )
+            when (current) {
+                Screen.HOME -> HomeScreen(
+                    state = state,
+                    actions = actions,
+                    onOpenSettings = {
+                        returnToDiscovery = false
+                        navigate(Screen.SETTINGS)
+                    },
+                    onOpenSearch = {
+                        returnToDiscovery = false
+                        navigate(Screen.SEARCH)
+                    },
+                    onOpenDiscovery = { navigate(Screen.DISCOVERY) },
+                    restoreDiscovery = returnToDiscovery,
+                    restore = restore,
+                    onPhoneLogin = { navigate(Screen.PHONE_LOGIN) },
+                    onManualLogin = { navigate(Screen.MANUAL_LOGIN) },
+                )
+                Screen.DISCOVERY -> DiscoveryRoute(vm, state, actions, restore) {
+                    returnToDiscovery = true
+                    navigate(Screen.HOME)
+                }
+                Screen.SEARCH -> SearchRoute(
+                    vm = searchVm,
+                    home = actions,
+                    onBack = { navigate(Screen.HOME) },
+                )
+                Screen.SETTINGS -> SettingsRoute(
+                    state = state,
+                    vm = vm,
+                    onBack = { navigate(Screen.HOME) },
+                    onPhoneLogin = { navigate(Screen.PHONE_LOGIN) },
+                    onManualLogin = { navigate(Screen.MANUAL_LOGIN) },
+                    onOpenPush = { navigate(Screen.PUSH_SETUP) },
+                    onOpenTmdb = { navigate(Screen.TMDB) },
+                )
+                Screen.PUSH_SETUP -> PushSetupRoute(
+                    state = state,
+                    vm = vm,
+                    onBack = { navigate(Screen.SETTINGS) },
+                )
+                Screen.TMDB -> TmdbRoute(onBack = { navigate(Screen.SETTINGS) })
+                Screen.PHONE_LOGIN -> PhoneLoginScreen(
+                    loginCount = state.loginCount,
+                    onSubmit = vm::loginBlocking,
+                    onDone = { navigate(Screen.HOME) },
+                    onBack = { navigate(if (state.loggedIn) Screen.SETTINGS else Screen.HOME) },
+                )
+                Screen.MANUAL_LOGIN -> ManualLoginScreen(
+                    onSubmit = { server, user, password -> vm.login(server, user, password) },
+                    onDone = { navigate(Screen.HOME) },
+                    onBack = { navigate(if (state.loggedIn) Screen.SETTINGS else Screen.HOME) },
+                )
+            }
         }
     }
 }
