@@ -59,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -194,10 +195,18 @@ fun HomeScreen(
     SafeBackHandler(enabled = true) { }
 
     val rows = remember(state.rows) { homeRows(state.rows) }
-    val restoredRow = remember { rows.indexOfFirst { it.key == restore?.row } }
-    val restoredCard = remember {
-        rows.getOrNull(restoredRow)?.let { row -> restore?.resolve(row.items.map { it.id }) } ?: -1
+    val details = LocalDetails.current
+    // Keep the origin separate from the live focus. A recycled row can lose its requester
+    // while the detail has focus, and switching episodes must not change the origin.
+    var detailOrigin by remember(details) { mutableStateOf<BrowsePosition?>(null) }
+    val anchor = detailOrigin ?: restore
+    val restoredRow = remember(rows, anchor) { rows.indexOfFirst { it.key == anchor?.row } }
+    val restoredCard = remember(rows, anchor) {
+        rows.getOrNull(restoredRow)?.let { row -> anchor?.resolve(row.items.map { it.id }) } ?: -1
     }
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = restoredRow.takeIf { it >= 0 } ?: LocalPreviewScroll.current,
+    )
     val restoredFocus = remember { FocusRequester() }
     val focusedPosition = remember { mutableStateOf<(() -> BrowsePosition)?>(null) }
     val fallback = fallbackSpotlight(state, rows)
@@ -215,7 +224,6 @@ fun HomeScreen(
         }
     }
 
-    val details = LocalDetails.current
     val focusMemory = remember { FocusMemory() }
     val previewMenuKey = LocalPreviewMenu.current
     var menu by remember { mutableStateOf(previewMenu(previewMenuKey, state, rows)) }
@@ -225,10 +233,27 @@ fun HomeScreen(
 
     // The menu took focus away: give it back to the card it was opened from, or to the first
     // card when that one is gone (for example after "不感兴趣").
-    LaunchedEffect(menu == null, details.visible) {
-        if (!details.visible && menu == null && focusMemory.last != null && !focusMemory.restore()) {
-            runCatching { firstFocus.requestFocus() }
+    LaunchedEffect(menu == null, details.visible, details) {
+        if (details.visible) {
+            detailOrigin = details.current?.position
+            return@LaunchedEffect
         }
+        if (menu != null) return@LaunchedEffect
+        if (detailOrigin != null) {
+            // Let the overlay release focus before restoring the original row and card.
+            withFrameNanos { }
+            if (restoredCard >= 0 && restoredRow in 0 until listState.layoutInfo.totalItemsCount) {
+                if (listState.layoutInfo.visibleItemsInfo.none { it.index == restoredRow }) {
+                    listState.scrollToItem(restoredRow)
+                }
+                if (runCatching { restoredFocus.requestFocus() }.isSuccess) {
+                    detailOrigin = null
+                    return@LaunchedEffect
+                }
+            }
+            detailOrigin = null
+        }
+        if (focusMemory.last != null && !focusMemory.restore()) runCatching { firstFocus.requestFocus() }
     }
 
     LaunchedEffect(actions) {
@@ -329,9 +354,6 @@ fun HomeScreen(
 
             // Rows never scroll themselves into view. A row that gains focus snaps its top to
             // the top of the list instead, so the row above is always fully out of sight.
-            val listState = rememberLazyListState(
-                initialFirstVisibleItemIndex = restoredRow.takeIf { it >= 0 } ?: LocalPreviewScroll.current,
-            )
             val listScope = rememberCoroutineScope()
             val alignment = remember(listState, listScope) { HomeRowAlignment(listState, listScope) }
             val alignRow: (Int) -> Modifier = { index ->
@@ -417,7 +439,7 @@ fun HomeScreen(
                             MediaRowView(
                                 row = row,
                                 restoredIndex = if (position == restoredRow) restoredCard else -1,
-                                restore = restore,
+                                restore = anchor,
                                 restoredFocus = restoredFocus,
                                 modifier = alignRow(index),
                                 firstItemModifier = if (position == 0) Modifier.focusRequester(firstFocus) else Modifier,
